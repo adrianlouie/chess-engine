@@ -76,3 +76,21 @@ fn perft_position_4() {
         &[(1, 6), (2, 264), (3, 9467)],
     );
 }
+
+#[test]
+#[ignore]
+fn perft_position_5() {
+    check(
+        "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        &[(1, 44), (2, 1486), (3, 62_379), (4, 2_103_487)],
+    );
+}
+
+#[test]
+#[ignore]
+fn perft_position_6() {
+    check(
+        "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+        &[(1, 46), (2, 2079), (3, 89_890)],
+    );
+}

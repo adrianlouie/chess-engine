@@ -181,7 +181,13 @@ fn push_targets(moves: &mut Vec<Move>, from: Square, mut targets: Bitboard, enem
 /// Gotcha: en passant can expose a discovered check along the rank, so do not
 /// special-case it away; the make-and-test filter handles it correctly.
 pub fn generate_legal(pos: &Position) -> Vec<Move> {
-    todo!()
+    let us = pos.side_to_move;
+    let mut moves = generate_pseudo_legal(pos);
+    moves.retain(|mv| {
+        let next = pos.make_move(mv);
+        !next.is_square_attacked(next.king_square(us), us.opposite())
+    });
+    moves
 }
 
 /// Format a move as UCI text, e.g. "e2e4" or "a7a8q" (promotion piece lowercase).
@@ -196,11 +202,58 @@ pub fn move_to_uci(mv: &Move) -> String {
 /// Parse UCI move text by matching it against `generate_legal(pos)`, so flags
 /// (capture, castle, en passant...) come out right. None if no legal move matches.
 pub fn parse_uci_move(pos: &Position, text: &str) -> Option<Move> {
-    todo!()
+    let text = text.trim();
+    generate_legal(pos).into_iter().find(|mv| move_to_uci(mv) == text)
 }
 
 #[cfg(test)]
 mod tests {
+
+    use crate::position::Position as P;
+
+    fn play(fen: &str, mv: &str) -> P {
+        let pos = P::from_fen(fen).unwrap();
+        let m = parse_uci_move(&pos, mv).unwrap_or_else(|| panic!("illegal {mv}"));
+        pos.make_move(&m)
+    }
+
+    #[test]
+    fn castling_moves_rook_and_strips_rights() {
+        let p = play("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1");
+        assert_eq!(p.to_fen(), "r3k2r/8/8/8/8/8/8/R4RK1 b kq - 1 1");
+        let p = play("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "e8c8");
+        assert_eq!(p.to_fen(), "2kr3r/8/8/8/8/8/8/R3K2R w KQ - 1 2");
+    }
+
+    #[test]
+    fn rook_capture_strips_rights() {
+        let p = play("r3k2r/8/8/8/8/8/6b1/R3K2R b KQkq - 0 1", "g2h1");
+        assert_eq!(p.castling & crate::position::CASTLE_WK, 0);
+        assert_ne!(p.castling & crate::position::CASTLE_WQ, 0);
+    }
+
+    #[test]
+    fn en_passant_removes_right_pawn() {
+        let p = play("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3", "e5f6");
+        assert!(p.board[37].is_none()); // f5 pawn gone
+        assert!(p.ep_square.is_none());
+    }
+
+    #[test]
+    fn en_passant_discovered_check_rejected() {
+        // Capturing exd6 e.p. would expose the white king on a5 to the rook on h5.
+        let pos = P::from_fen("8/8/8/KPpr3k/8/8/8/8 w - c6 0 1").unwrap();
+        assert!(parse_uci_move(&pos, "b5c6").is_none());
+    }
+
+    #[test]
+    fn parse_flags_and_promotion() {
+        let pos = P::from_fen("4k2r/P7/8/8/8/8/8/R3K2R w KQk - 0 1").unwrap();
+        assert!(parse_uci_move(&pos, "e1g1").unwrap().is_castle());
+        let m = parse_uci_move(&pos, "a7a8q").unwrap();
+        assert_eq!(m.promotion, Some(Piece::Queen));
+        assert!(parse_uci_move(&pos, "e1e5").is_none());
+    }
     use super::*;
     use crate::position::START_FEN;
 

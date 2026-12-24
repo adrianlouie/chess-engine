@@ -28,7 +28,7 @@ Perft mode prints Stockfish-style divide output (`e2e4: 20` per root move, then 
 ## Tests
 
 ```bash
-cargo test                          # perft tests are #[ignore]d until perft works
+cargo test                          # unit tests (perft tests are #[ignore]d: slow in debug)
 cargo test --release -- --ignored   # run the perft tests
 ```
 

@@ -43,6 +43,19 @@ pub struct Position {
     pub fullmove: u32,
 }
 
+/// Castling rights cleared when a move starts or ends on `sq`.
+fn castle_mask(sq: Square) -> u8 {
+    match sq {
+        0 => CASTLE_WQ,
+        4 => CASTLE_WK | CASTLE_WQ,
+        7 => CASTLE_WK,
+        56 => CASTLE_BQ,
+        60 => CASTLE_BK | CASTLE_BQ,
+        63 => CASTLE_BK,
+        _ => 0,
+    }
+}
+
 impl Position {
     /// A board with no pieces, White to move, no rights. Building block for `from_fen`.
     fn empty() -> Position {
@@ -273,7 +286,60 @@ impl Position {
     /// rook captured on its home square), halfmove/fullmove counters, side flip.
     /// Does NOT check legality; movegen filters that.
     pub fn make_move(&self, mv: &Move) -> Position {
-        todo!()
+        let mut p = *self;
+        let us = self.side_to_move;
+        let them = us.opposite();
+        let (_, piece) = self.board[mv.from as usize].expect("make_move: no piece on from-square");
+
+        // Capture (en passant removes the pawn behind the target square).
+        if mv.is_en_passant() {
+            let cap_sq = if us == Color::White { mv.to - 8 } else { mv.to + 8 };
+            p.remove_piece(cap_sq);
+        } else if mv.is_capture() {
+            p.remove_piece(mv.to);
+        }
+
+        // Move the piece, promoting if needed.
+        p.remove_piece(mv.from);
+        p.put_piece(mv.to, us, mv.promotion.unwrap_or(piece));
+
+        // Castling also moves the rook.
+        if mv.is_castle() {
+            let (rf, rt) = match mv.to {
+                6 => (7, 5),
+                2 => (0, 3),
+                62 => (63, 61),
+                _ => (56, 59),
+            };
+            p.remove_piece(rf);
+            p.put_piece(rt, us, Piece::Rook);
+        }
+
+        // Castling rights: lost when anything touches a king/rook home square.
+        p.castling &= !(castle_mask(mv.from) | castle_mask(mv.to));
+
+        // En passant target only after a double push.
+        p.ep_square = if mv.is_double_push() {
+            Some(if us == Color::White { mv.from + 8 } else { mv.from - 8 })
+        } else {
+            None
+        };
+
+        p.halfmove = if piece == Piece::Pawn || mv.is_capture() { 0 } else { self.halfmove + 1 };
+        if us == Color::Black {
+            p.fullmove += 1;
+        }
+        p.side_to_move = them;
+        p
+    }
+
+    /// Remove whatever stands on `sq` (must be occupied), keeping all views in sync.
+    fn remove_piece(&mut self, sq: Square) {
+        let (color, piece) = self.board[sq as usize].expect("remove_piece: empty square");
+        let bit = square_bb(sq);
+        self.by_color[color as usize] &= !bit;
+        self.by_piece[piece as usize] &= !bit;
+        self.board[sq as usize] = None;
     }
 }
 

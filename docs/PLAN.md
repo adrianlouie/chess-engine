@@ -7,9 +7,9 @@ For what comes after Dec 31 (and the order to add strength features), see [ROADM
 - [x] **12/18** Position + FEN parse/print (`position.rs`)
 - [x] **12/19** Attack tables: knights, kings, pawns, sliders (`attacks.rs`)
 - [x] **12/20** Pseudo-legal move generation (`movegen.rs`)
-- [ ] **12/21** `make_move`, legality filtering, basic perft (`perft.rs`)
-- [ ] **12/22** Castling, en passant, perft divide CLI
-- [ ] **12/23** Perft matches all test positions (`cargo test --release -- --ignored`)
+- [x] **12/21** `make_move`, legality filtering, basic perft (`perft.rs`)
+- [x] **12/22** Castling, en passant, perft divide CLI
+- [x] **12/23** Perft matches all test positions (`cargo test --release -- --ignored`)
 - [ ] **12/24–25** Off
 - [ ] **12/26** UCI loop + fixed-depth search (`uci.rs`, `search.rs`, `eval.rs`)
 - [ ] **12/27** Alpha-beta, iterative deepening, quiescence, PSTs
