@@ -2,6 +2,7 @@
 
 A UCI chess engine in Rust, built as a learning project (Dec 17–31). Bitboards, copy-make, alpha-beta.
 The engine logic is written by hand, day by day; see [docs/PLAN.md](docs/PLAN.md).
+For the long-term plan to make it strong, see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Conventions
 

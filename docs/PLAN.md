@@ -1,11 +1,12 @@
 # Plan: Dec 17 – Dec 31
 
 Tick a box when the milestone's code works and is committed.
+For what comes after Dec 31 (and the order to add strength features), see [ROADMAP.md](ROADMAP.md).
 
-- [ ] **12/17** Bitboard printer (`bitboard.rs`, `types.rs` helpers)
-- [ ] **12/18** Position + FEN parse/print (`position.rs`)
-- [ ] **12/19** Attack tables: knights, kings, pawns, sliders (`attacks.rs`)
-- [ ] **12/20** Pseudo-legal move generation (`movegen.rs`)
+- [x] **12/17** Bitboard printer (`bitboard.rs`, `types.rs` helpers)
+- [x] **12/18** Position + FEN parse/print (`position.rs`)
+- [x] **12/19** Attack tables: knights, kings, pawns, sliders (`attacks.rs`)
+- [x] **12/20** Pseudo-legal move generation (`movegen.rs`)
 - [ ] **12/21** `make_move`, legality filtering, basic perft (`perft.rs`)
 - [ ] **12/22** Castling, en passant, perft divide CLI
 - [ ] **12/23** Perft matches all test positions (`cargo test --release -- --ignored`)

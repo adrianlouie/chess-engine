@@ -6,14 +6,23 @@
 //! Conventions:
 //! - Squares: a1 = 0 ... h8 = 63 (sq = rank * 8 + file).
 //! - Color: White = 0, Black = 1.
-//! - Castling rights are 4 bits. Suggested layout: bit 0 = white kingside (K),
-//!   bit 1 = white queenside (Q), bit 2 = black kingside (k), bit 3 = black queenside (q).
+//! - Castling rights are 4 bits: bit 0 = white kingside (K), bit 1 = white queenside (Q),
+//!   bit 2 = black kingside (k), bit 3 = black queenside (q). See the CASTLE_* constants.
 
-use crate::bitboard::Bitboard;
+use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
+use crate::bitboard::{lsb, square_bb, Bitboard};
 use crate::movegen::Move;
-use crate::types::{Color, Piece, Square};
+use crate::types::{
+    make_square, piece_from_char, piece_to_char, square_from_str, square_to_string, Color, Piece,
+    Square,
+};
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+pub const CASTLE_WK: u8 = 1;
+pub const CASTLE_WQ: u8 = 2;
+pub const CASTLE_BK: u8 = 4;
+pub const CASTLE_BQ: u8 = 8;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Position {
@@ -35,9 +44,31 @@ pub struct Position {
 }
 
 impl Position {
+    /// A board with no pieces, White to move, no rights. Building block for `from_fen`.
+    fn empty() -> Position {
+        Position {
+            by_color: [0; 2],
+            by_piece: [0; 6],
+            board: [None; 64],
+            side_to_move: Color::White,
+            castling: 0,
+            ep_square: None,
+            halfmove: 0,
+            fullmove: 1,
+        }
+    }
+
+    /// Put a piece on an EMPTY square, keeping bitboards and mailbox in sync.
+    fn put_piece(&mut self, sq: Square, color: Color, piece: Piece) {
+        let bit = square_bb(sq);
+        self.by_color[color as usize] |= bit;
+        self.by_piece[piece as usize] |= bit;
+        self.board[sq as usize] = Some((color, piece));
+    }
+
     /// The standard starting position.
     pub fn startpos() -> Position {
-        todo!()
+        Position::from_fen(START_FEN).expect("START_FEN is valid")
     }
 
     /// Parse a FEN string.
@@ -45,38 +76,194 @@ impl Position {
     /// positions, default them to 0 and 1. Return Err with a useful message on
     /// bad input instead of panicking. Fill bitboards AND the mailbox.
     pub fn from_fen(fen: &str) -> Result<Position, String> {
-        todo!()
+        let fields: Vec<&str> = fen.split_whitespace().collect();
+        if fields.len() < 4 {
+            return Err(format!(
+                "expected at least 4 fields (placement, side, castling, en passant), got {}",
+                fields.len()
+            ));
+        }
+        if fields.len() > 6 {
+            return Err(format!("expected at most 6 fields, got {}", fields.len()));
+        }
+
+        let mut pos = Position::empty();
+
+        // 1. Piece placement. FEN lists rank 8 first, a-file first.
+        let ranks: Vec<&str> = fields[0].split('/').collect();
+        if ranks.len() != 8 {
+            return Err(format!("expected 8 ranks in placement, got {}", ranks.len()));
+        }
+        for (i, rank_str) in ranks.iter().enumerate() {
+            let rank = 7 - i as u8;
+            let mut file = 0u8;
+            for c in rank_str.chars() {
+                if let Some(n) = c.to_digit(10) {
+                    if !(1..=8).contains(&n) {
+                        return Err(format!("bad empty-square count '{c}' in rank {}", rank + 1));
+                    }
+                    file += n as u8;
+                } else if let Some((color, piece)) = piece_from_char(c) {
+                    if file >= 8 {
+                        return Err(format!("rank {} has more than 8 squares", rank + 1));
+                    }
+                    pos.put_piece(make_square(file, rank), color, piece);
+                    file += 1;
+                } else {
+                    return Err(format!("unknown character '{c}' in placement"));
+                }
+                if file > 8 {
+                    return Err(format!("rank {} has more than 8 squares", rank + 1));
+                }
+            }
+            if file != 8 {
+                return Err(format!("rank {} has {file} squares, expected 8", rank + 1));
+            }
+        }
+        for color in [Color::White, Color::Black] {
+            let kings = pos.by_color[color as usize] & pos.by_piece[Piece::King as usize];
+            if kings.count_ones() != 1 {
+                return Err(format!("{color:?} must have exactly one king"));
+            }
+        }
+
+        // 2. Side to move.
+        pos.side_to_move = match fields[1] {
+            "w" => Color::White,
+            "b" => Color::Black,
+            other => return Err(format!("side to move must be 'w' or 'b', got '{other}'")),
+        };
+
+        // 3. Castling rights.
+        if fields[2] != "-" {
+            for c in fields[2].chars() {
+                pos.castling |= match c {
+                    'K' => CASTLE_WK,
+                    'Q' => CASTLE_WQ,
+                    'k' => CASTLE_BK,
+                    'q' => CASTLE_BQ,
+                    _ => return Err(format!("bad castling character '{c}'")),
+                };
+            }
+        }
+
+        // 4. En passant target.
+        if fields[3] != "-" {
+            let sq = square_from_str(fields[3])
+                .ok_or_else(|| format!("bad en passant square '{}'", fields[3]))?;
+            pos.ep_square = Some(sq);
+        }
+
+        // 5 and 6. Counters (optional).
+        if let Some(s) = fields.get(4) {
+            pos.halfmove = s.parse().map_err(|_| format!("bad halfmove clock '{s}'"))?;
+        }
+        if let Some(s) = fields.get(5) {
+            pos.fullmove = s.parse().map_err(|_| format!("bad fullmove number '{s}'"))?;
+        }
+        Ok(pos)
     }
 
     /// Serialize back to FEN. Round-tripping `from_fen(x).to_fen()` is a great test.
     pub fn to_fen(&self) -> String {
-        todo!()
+        let mut out = String::new();
+        for rank in (0..8u8).rev() {
+            let mut empty = 0;
+            for file in 0..8u8 {
+                match self.board[make_square(file, rank) as usize] {
+                    Some((color, piece)) => {
+                        if empty > 0 {
+                            out.push_str(&empty.to_string());
+                            empty = 0;
+                        }
+                        out.push(piece_to_char(color, piece));
+                    }
+                    None => empty += 1,
+                }
+            }
+            if empty > 0 {
+                out.push_str(&empty.to_string());
+            }
+            if rank > 0 {
+                out.push('/');
+            }
+        }
+
+        out.push(' ');
+        out.push(match self.side_to_move {
+            Color::White => 'w',
+            Color::Black => 'b',
+        });
+
+        out.push(' ');
+        if self.castling == 0 {
+            out.push('-');
+        } else {
+            for (bit, c) in [
+                (CASTLE_WK, 'K'),
+                (CASTLE_WQ, 'Q'),
+                (CASTLE_BK, 'k'),
+                (CASTLE_BQ, 'q'),
+            ] {
+                if self.castling & bit != 0 {
+                    out.push(c);
+                }
+            }
+        }
+
+        out.push(' ');
+        match self.ep_square {
+            Some(sq) => out.push_str(&square_to_string(sq)),
+            None => out.push('-'),
+        }
+
+        out.push_str(&format!(" {} {}", self.halfmove, self.fullmove));
+        out
     }
 
     /// Piece (and its color) on `sq`, if any.
     pub fn piece_at(&self, sq: Square) -> Option<(Color, Piece)> {
-        todo!()
+        self.board[sq as usize]
     }
 
     /// All occupied squares (both colors).
     pub fn occupied(&self) -> Bitboard {
-        todo!()
+        self.by_color[0] | self.by_color[1]
+    }
+
+    /// Squares holding `color`'s pieces of type `piece`.
+    pub fn pieces(&self, color: Color, piece: Piece) -> Bitboard {
+        self.by_color[color as usize] & self.by_piece[piece as usize]
     }
 
     /// Square of `color`'s king. Gotcha: assumes exactly one king exists.
     pub fn king_square(&self, color: Color) -> Square {
-        todo!()
+        lsb(self.pieces(color, Piece::King))
     }
 
     /// Is `sq` attacked by any piece of `by`? Used for check detection, legality
     /// filtering and castling-through-check tests. Needs attacks.rs.
+    ///
+    /// Trick: instead of generating the enemy's moves, look outward FROM `sq` as if
+    /// a piece of each type stood there. If that imaginary piece would "see" a real
+    /// enemy piece of the same type, then that enemy piece attacks `sq` too. For
+    /// pawns the colors flip: a `by` pawn attacks `sq` exactly when a pawn of the
+    /// opposite color standing on `sq` would attack that pawn's square.
     pub fn is_square_attacked(&self, sq: Square, by: Color) -> bool {
-        todo!()
+        let occ = self.occupied();
+        let queens = self.pieces(by, Piece::Queen);
+
+        pawn_attacks(by.opposite(), sq) & self.pieces(by, Piece::Pawn) != 0
+            || knight_attacks(sq) & self.pieces(by, Piece::Knight) != 0
+            || king_attacks(sq) & self.pieces(by, Piece::King) != 0
+            || bishop_attacks(sq, occ) & (self.pieces(by, Piece::Bishop) | queens) != 0
+            || rook_attacks(sq, occ) & (self.pieces(by, Piece::Rook) | queens) != 0
     }
 
     /// Is the side to move currently in check?
     pub fn in_check(&self) -> bool {
-        todo!()
+        let us = self.side_to_move;
+        self.is_square_attacked(self.king_square(us), us.opposite())
     }
 
     /// Return the position after playing `mv` (copy-make, no unmake).
@@ -87,5 +274,158 @@ impl Position {
     /// Does NOT check legality; movegen filters that.
     pub fn make_move(&self, mv: &Move) -> Position {
         todo!()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bitboard::popcount;
+
+    const KIWIPETE: &str = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
+    const POS3: &str = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1";
+    const POS4: &str = "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1";
+    const EP_FEN: &str = "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3";
+
+    fn sq(s: &str) -> Square {
+        square_from_str(s).unwrap()
+    }
+
+    #[test]
+    fn startpos_fen_round_trip() {
+        assert_eq!(Position::startpos().to_fen(), START_FEN);
+    }
+
+    #[test]
+    fn fens_round_trip() {
+        for fen in [KIWIPETE, POS3, POS4, EP_FEN, "4k3/8/8/8/8/8/8/4K3 b - - 37 90"] {
+            assert_eq!(Position::from_fen(fen).unwrap().to_fen(), fen);
+        }
+    }
+
+    #[test]
+    fn missing_counters_default() {
+        let p = Position::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -")
+            .unwrap();
+        assert_eq!((p.halfmove, p.fullmove), (0, 1));
+        let p = Position::from_fen("8/8/8/8/8/8/8/K6k w - - 5").unwrap();
+        assert_eq!((p.halfmove, p.fullmove), (5, 1));
+    }
+
+    #[test]
+    fn startpos_contents() {
+        let p = Position::startpos();
+        assert_eq!(popcount(p.occupied()), 32);
+        assert_eq!(popcount(p.by_color[Color::White as usize]), 16);
+        assert_eq!(popcount(p.pieces(Color::White, Piece::Pawn)), 8);
+        assert_eq!(p.piece_at(sq("e1")), Some((Color::White, Piece::King)));
+        assert_eq!(p.piece_at(sq("d8")), Some((Color::Black, Piece::Queen)));
+        assert_eq!(p.piece_at(sq("e4")), None);
+        assert_eq!(p.king_square(Color::White), sq("e1"));
+        assert_eq!(p.king_square(Color::Black), sq("e8"));
+        assert_eq!(p.castling, CASTLE_WK | CASTLE_WQ | CASTLE_BK | CASTLE_BQ);
+        assert_eq!(p.ep_square, None);
+    }
+
+    #[test]
+    fn bitboards_and_mailbox_agree() {
+        for fen in [START_FEN, KIWIPETE, POS3, POS4] {
+            let p = Position::from_fen(fen).unwrap();
+            for s in 0..64u8 {
+                let bit = square_bb(s);
+                match p.piece_at(s) {
+                    Some((c, pc)) => {
+                        assert_ne!(p.by_color[c as usize] & bit, 0);
+                        assert_ne!(p.by_piece[pc as usize] & bit, 0);
+                    }
+                    None => assert_eq!(p.occupied() & bit, 0),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ep_and_side_parsed() {
+        let p = Position::from_fen(EP_FEN).unwrap();
+        assert_eq!(p.ep_square, Some(sq("f6")));
+        assert_eq!(p.side_to_move, Color::White);
+        assert_eq!(Position::from_fen("4k3/8/8/8/8/8/8/4K3 b - - 0 1").unwrap().side_to_move, Color::Black);
+    }
+
+    #[test]
+    fn bad_fens_are_errors() {
+        for bad in [
+            "",
+            "8/8/8/8/8/8/8 w - -",                      // 7 ranks
+            "9/8/8/8/8/8/8/8 w - -",                    // bad digit
+            "4k3/8/8/8/8/8/8/4K2 w - -",                // short rank
+            "4k3/8/8/8/8/8/8/4K4 w - -",                // long rank
+            "4k3/8/8/8/8/8/8/4X3 w - -",                // unknown piece
+            "4k3/8/8/8/8/8/8/8 w - -",                  // no white king
+            "4k3/8/8/8/8/8/8/KK6 w - -",                // two white kings
+            "4k3/8/8/8/8/8/8/4K3 x - -",                // bad side
+            "4k3/8/8/8/8/8/8/4K3 w Z -",                // bad castling
+            "4k3/8/8/8/8/8/8/4K3 w - e9",               // bad ep
+            "4k3/8/8/8/8/8/8/4K3 w - - abc 1",          // bad counter
+            "4k3/8/8/8/8/8/8/4K3 w -",                  // too few fields
+        ] {
+            assert!(Position::from_fen(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn square_attacks_startpos() {
+        let p = Position::startpos();
+        // White attacks its own third rank (pawns, knights) but not the middle.
+        assert!(p.is_square_attacked(sq("e3"), Color::White));
+        assert!(p.is_square_attacked(sq("f3"), Color::White)); // knight g1 + pawns
+        assert!(p.is_square_attacked(sq("b1"), Color::White)); // defended by rook a1
+        assert!(!p.is_square_attacked(sq("e4"), Color::White));
+        assert!(!p.is_square_attacked(sq("e5"), Color::White));
+        assert!(p.is_square_attacked(sq("e6"), Color::Black));
+        assert!(!p.is_square_attacked(sq("e3"), Color::Black));
+    }
+
+    #[test]
+    fn slider_attacks_respect_blockers() {
+        // White rook a1 with a white pawn on a3: it attacks a2, a3 but not a4.
+        let p = Position::from_fen("4k3/8/8/8/8/P7/8/R3K3 w - - 0 1").unwrap();
+        assert!(p.is_square_attacked(sq("a2"), Color::White));
+        assert!(p.is_square_attacked(sq("a3"), Color::White));
+        assert!(!p.is_square_attacked(sq("a4"), Color::White));
+        assert!(p.is_square_attacked(sq("d1"), Color::White));
+    }
+
+    #[test]
+    fn pawn_attack_direction_is_right() {
+        // White pawn e4 attacks d5/f5, not d3/f3. Black pawn e5 attacks d4/f4, not d6/f6.
+        let p = Position::from_fen("4k3/8/8/4p3/4P3/8/8/4K3 w - - 0 1").unwrap();
+        assert!(p.is_square_attacked(sq("d5"), Color::White));
+        assert!(p.is_square_attacked(sq("f5"), Color::White));
+        assert!(!p.is_square_attacked(sq("d3"), Color::White));
+        assert!(p.is_square_attacked(sq("d4"), Color::Black));
+        assert!(!p.is_square_attacked(sq("d6"), Color::Black));
+    }
+
+    #[test]
+    fn in_check_detection() {
+        assert!(!Position::startpos().in_check());
+        // Scholar's mate final position: Black king e8 checked by queen f7 (protected by bishop c4).
+        let mate = Position::from_fen("r1bqkb1r/pppp1Qpp/2n2n2/4p3/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 4").unwrap();
+        assert!(mate.in_check());
+        // Knight check.
+        let knight = Position::from_fen("4k3/8/2N5/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert!(!knight.in_check()); // Nc6 does not attack e8
+        let knight = Position::from_fen("4k3/8/3N4/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert!(knight.in_check()); // Nd6 attacks e8
+        let knight = Position::from_fen("4k3/8/5N2/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert!(knight.in_check()); // Nf6 attacks e8
+        // Position 4: Black's bishop b6 checks White's king g1 along the diagonal,
+        // which is why that position only has 6 legal moves.
+        assert!(Position::from_fen(POS4).unwrap().in_check());
+        assert!(!Position::from_fen(KIWIPETE).unwrap().in_check());
+        // Mirrored: black to move and in check from a pawn.
+        let pawn = Position::from_fen("4k3/3P4/8/8/8/8/8/4K3 b - - 0 1").unwrap();
+        assert!(pawn.in_check());
     }
 }
