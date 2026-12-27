@@ -34,12 +34,6 @@ pruning, and evaluates with tapered PeSTO piece-square tables. UCI options: `Has
 
 Perft mode prints Stockfish-style divide output (`e2e4: 20` per root move, then `Nodes searched: N`).
 
-## Play against it
-
-```bash
-python3 python/play.py            # you are White; --black to switch, --time 5 for a stronger engine
-```
-
 ## Tests
 
 ```bash
