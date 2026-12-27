@@ -5,3 +5,7 @@ target/
 __pycache__/
 *.pyc
 .venv/
+
+# Saved engine binaries for match testing
+bin/
+match.pgn

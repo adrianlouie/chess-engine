@@ -46,6 +46,8 @@ struct Searcher<'a> {
     tt: &'a mut TranspositionTable,
     /// Hashes of every earlier position: the game so far, then the search path.
     history: Vec<u64>,
+    /// Two "killer" moves per ply: quiet moves that caused a cutoff there.
+    killers: [[Option<Move>; 2]; MAX_PLY],
     start: Instant,
     nodes: u64,
     /// Depth 1 must finish so there is always a move to play.
@@ -71,6 +73,7 @@ pub fn search(
         stop,
         tt,
         history: history.to_vec(),
+        killers: [[None; 2]; MAX_PLY],
         start: Instant::now(),
         nodes: 0,
         can_abort: false,
@@ -88,7 +91,7 @@ pub fn search(
     let max_depth = limits.depth.unwrap_or(u32::MAX).clamp(1, MAX_PLY as u32 - 1);
 
     for depth in 1..=max_depth {
-        let score = s.negamax(pos, depth, 0, -INFINITY, INFINITY);
+        let score = s.negamax(pos, depth, 0, -INFINITY, INFINITY, false);
         if s.aborted {
             break;
         }
@@ -135,7 +138,15 @@ impl Searcher<'_> {
     /// Alpha-beta: `alpha` is the score we can already force, `beta` the score
     /// the opponent can already hold us to. Once a move reaches `beta` the
     /// opponent would never allow this position, so we stop looking.
-    fn negamax(&mut self, pos: &Position, depth: u32, ply: usize, mut alpha: i32, beta: i32) -> i32 {
+    fn negamax(
+        &mut self,
+        pos: &Position,
+        depth: u32,
+        ply: usize,
+        mut alpha: i32,
+        beta: i32,
+        can_null: bool,
+    ) -> i32 {
         self.pv[ply].clear();
         if depth == 0 || ply >= MAX_PLY - 1 {
             return self.quiescence(pos, ply, alpha, beta);
@@ -164,19 +175,50 @@ impl Searcher<'_> {
             }
         }
 
+        let in_check = pos.in_check();
+
+        // Null-move pruning: let the opponent move twice. If a shallower search
+        // still says we are at or above beta, a real move would be even better.
+        // Not done in check (passing would be illegal) or with only king and
+        // pawns, where having to move can be what loses ("zugzwang").
+        if can_null
+            && !in_check
+            && depth >= 3
+            && beta.abs() < MATE_BOUND
+            && has_pieces(pos)
+            && evaluate(pos) >= beta
+        {
+            let reduction = 3 + depth / 3;
+            let next = pos.make_null_move();
+            let next_depth = depth.saturating_sub(1 + reduction);
+            self.history.push(pos.hash);
+            // A one-point window: we only ask "is it at least beta?".
+            let score = -self.negamax(&next, next_depth, ply + 1, -beta, -beta + 1, false);
+            self.history.pop();
+            if self.aborted {
+                return 0;
+            }
+            if score >= beta {
+                // A "mate" found after passing is not proven.
+                return if score > MATE_BOUND { beta } else { score };
+            }
+            self.pv[ply].clear();
+        }
+
         let mut moves = generate_legal(pos);
         if moves.is_empty() {
-            return if pos.in_check() { -MATE + ply as i32 } else { 0 };
+            return if in_check { -MATE + ply as i32 } else { 0 };
         }
         // Even from a shallower search, the stored move is the best first guess.
-        order_moves(pos, &mut moves, entry.and_then(|e| e.best_move));
+        order_moves(pos, &mut moves, entry.and_then(|e| e.best_move), self.killers[ply]);
 
         let original_alpha = alpha;
         let mut best = -INFINITY;
         let mut best_move = None;
         for mv in moves {
             self.history.push(pos.hash);
-            let score = -self.negamax(&pos.make_move(&mv), depth - 1, ply + 1, -beta, -alpha);
+            let next = pos.make_move(&mv);
+            let score = -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true);
             self.history.pop();
             if self.aborted {
                 return 0;
@@ -190,6 +232,11 @@ impl Searcher<'_> {
                 line[ply].push(mv);
                 line[ply].extend_from_slice(&rest[0]);
                 if score >= beta {
+                    // Captures are already tried early; remember quiet moves.
+                    let quiet = !mv.is_capture() && mv.promotion.is_none();
+                    if quiet && self.killers[ply][0] != Some(mv) {
+                        self.killers[ply] = [Some(mv), self.killers[ply][0]];
+                    }
                     break;
                 }
             }
@@ -259,7 +306,7 @@ impl Searcher<'_> {
             alpha = alpha.max(best);
             moves.retain(|m| m.is_capture() || m.promotion == Some(Piece::Queen));
         }
-        order_moves(pos, &mut moves, None);
+        order_moves(pos, &mut moves, None, [None; 2]);
 
         for mv in moves {
             let score = -self.quiescence(&pos.make_move(&mv), ply + 1, -beta, -alpha);
@@ -278,6 +325,12 @@ impl Searcher<'_> {
     }
 }
 
+/// Does the side to move have anything besides its king and pawns?
+fn has_pieces(pos: &Position) -> bool {
+    let pawns_and_king = pos.by_piece[Piece::Pawn as usize] | pos.by_piece[Piece::King as usize];
+    pos.by_color[pos.side_to_move as usize] & !pawns_and_king != 0
+}
+
 /// Neither side can ever mate: bare kings, or one knight or bishop extra.
 fn insufficient_material(pos: &Position) -> bool {
     let kings = pos.by_piece[Piece::King as usize];
@@ -287,9 +340,9 @@ fn insufficient_material(pos: &Position) -> bool {
 }
 
 /// Sort moves so the likely best come first, which lets alpha-beta cut more.
-/// Order: `first`, then captures (biggest victim by smallest attacker) and
-/// promotions, then everything else.
-fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>) {
+/// Order: `first` (from the transposition table), then captures (biggest victim
+/// by smallest attacker) and promotions, then killers, then everything else.
+fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers: [Option<Move>; 2]) {
     moves.sort_by_cached_key(|mv| {
         let score = if Some(*mv) == first {
             1_000_000
@@ -306,6 +359,10 @@ fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>) {
                 Some(p) => 100_000 + piece_value(p) * 10 + victim * 10,
                 None => 100_000 + victim * 10 - attacker,
             }
+        } else if Some(*mv) == killers[0] {
+            90_000
+        } else if Some(*mv) == killers[1] {
+            80_000
         } else {
             0
         };
@@ -392,6 +449,20 @@ mod tests {
         let r = run_with(&pos, &history, limits, false);
         assert_eq!(move_to_uci(&r.best_move.unwrap()), "g1h1");
         assert_eq!(r.score, 0);
+    }
+
+    #[test]
+    fn null_move_flips_only_the_side() {
+        let pos = Position::from_fen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2").unwrap();
+        let next = pos.make_null_move();
+        assert_eq!(next.to_fen(), "4k3/8/8/3pP3/8/8/8/4K3 b - - 0 2");
+        assert_eq!(next.hash, crate::zobrist::hash_position(&next));
+    }
+
+    #[test]
+    fn pawn_endings_are_not_passed() {
+        assert!(!has_pieces(&Position::from_fen("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1").unwrap()));
+        assert!(has_pieces(&Position::startpos()));
     }
 
     #[test]

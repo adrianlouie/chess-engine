@@ -345,6 +345,18 @@ impl Position {
         p
     }
 
+    /// "Pass": the same position with the other side to move. Not a legal chess
+    /// move; the search uses it for null-move pruning.
+    pub fn make_null_move(&self) -> Position {
+        let mut p = *self;
+        p.side_to_move = self.side_to_move.opposite();
+        p.ep_square = None;
+        // Repetitions can't be counted across a pass.
+        p.halfmove = 0;
+        p.hash ^= side_key() ^ ep_key(self);
+        p
+    }
+
     /// Remove whatever stands on `sq` (must be occupied), keeping all views in sync.
     fn remove_piece(&mut self, sq: Square) {
         let (color, piece) = self.board[sq as usize].expect("remove_piece: empty square");

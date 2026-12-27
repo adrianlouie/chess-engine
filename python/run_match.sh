@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Example: play a match between two engine binaries with cutechess-cli.
+# Play a match between two engine binaries.
 # Usage: python/run_match.sh [new_binary] [old_binary]
-# Tip: copy a release build to ./old-engine before changing the code, then compare.
+# Tip: copy a release build to ./bin/old-engine before changing the code, then compare.
+# Uses cutechess-cli if it is installed, otherwise python/match.py.
 set -euo pipefail
 
 NEW="${1:-./target/release/chess-engine}"
-OLD="${2:-./old-engine}"
+OLD="${2:-./bin/old-engine}"
+
+if ! command -v cutechess-cli >/dev/null; then
+  exec python3 "$(dirname "$0")/match.py" "$NEW" "$OLD"
+fi
 
 cutechess-cli \
   -engine name=new cmd="$NEW" proto=uci \
