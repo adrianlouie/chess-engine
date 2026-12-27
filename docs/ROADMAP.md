@@ -321,9 +321,9 @@ Idea: if you can skip your turn and still beat beta, your position is so good th
 
 Idea: with good ordering, moves late in the list are rarely best, so search them shallower first.
 
-- [ ] Precompute `reduction[depth][move_number] = 0.75 + ln(depth) * ln(move_number) / 2.25`.
-- [ ] Apply to quiet moves after the first few (move number >= 3 at PV nodes, >= 2 elsewhere) when `depth >= 3`.
-- [ ] Search reduced with a null window. If it beats alpha, re-search at full depth (null window), and if that still beats
+- [x] Precompute `reduction[depth][move_number] = 0.75 + ln(depth) * ln(move_number) / 2.25`.
+- [x] Apply to quiet moves after the first few (move number >= 3 at PV nodes, >= 2 elsewhere) when `depth >= 3`.
+- [x] Search reduced with a null window. If it beats alpha, re-search at full depth (null window), and if that still beats
   alpha at a PV node, re-search with the full window.
 - [ ] Adjustments, added one at a time later: reduce less at PV nodes, when in check, or for moves that give check; reduce
   more when not improving (Phase 6) or at expected cut nodes; adjust by `history / 8192`.
@@ -626,3 +626,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/26 | Killer moves and null move (tested together) | fixed 200 games | 4+0.04 | Better | +160 (+115 to +210) | 200 | 3822691 |
 | 12/26 | Rating check against Stockfish 19, `UCI_Elo` 2200, book off | fixed 400 games | 8+0.08 | About 2150 | -41 (+-33) vs SF 2200; -65 without SF's 23 time forfeits | 400 | 3822691 |
 | 12/26 | Magic bitboards | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +80 (+-28) | 400 | 3822691 |
+| 12/26 | Late move reductions | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +202 (+-43) | 206 | 756463 |

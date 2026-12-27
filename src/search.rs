@@ -3,6 +3,7 @@
 //! Scores are centipawns from the side to move's view.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::eval::{evaluate, piece_value};
@@ -16,6 +17,18 @@ pub const MATE: i32 = 31000;
 /// Any score beyond this (either sign) means a forced mate.
 pub const MATE_BOUND: i32 = MATE - 1000;
 pub const MAX_PLY: usize = 128;
+
+/// How many plies to take off a late move, indexed by [depth][move number]
+/// (both capped at 63). Deeper searches and later moves are reduced more.
+static REDUCTIONS: LazyLock<[[u32; 64]; 64]> = LazyLock::new(|| {
+    let mut table = [[0; 64]; 64];
+    for (depth, row) in table.iter_mut().enumerate().skip(1) {
+        for (number, r) in row.iter_mut().enumerate().skip(1) {
+            *r = (0.75 + (depth as f64).ln() * (number as f64).ln() / 2.25) as u32;
+        }
+    }
+    table
+});
 
 /// When to stop searching. `None` means "no limit of this kind".
 #[derive(Clone, Copy, Debug, Default)]
@@ -215,10 +228,39 @@ impl Searcher<'_> {
         let original_alpha = alpha;
         let mut best = -INFINITY;
         let mut best_move = None;
-        for mv in moves {
+        // A "PV node" has a real window: we want its exact score, so be careful.
+        let pv_node = beta - alpha > 1;
+        for (i, mv) in moves.into_iter().enumerate() {
+            // Late move reductions: moves are ordered best-first, so a quiet
+            // move far down the list is unlikely to matter.
+            let number = i + 1;
+            let first_reduced = if pv_node { 3 } else { 2 };
+            let quiet = !mv.is_capture() && mv.promotion.is_none();
+            let reduction = if depth >= 3 && number >= first_reduced && quiet {
+                // Always leave at least one ply of normal search.
+                REDUCTIONS[depth.min(63) as usize][number.min(63)].min(depth - 2)
+            } else {
+                0
+            };
+
             self.history.push(pos.hash);
             let next = pos.make_move(&mv);
-            let score = -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true);
+            let score = if reduction == 0 {
+                -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true)
+            } else {
+                // First a cheap question: can it beat alpha at all?
+                let reduced = depth - 1 - reduction;
+                let mut score = -self.negamax(&next, reduced, ply + 1, -alpha - 1, -alpha, true);
+                // It can, so don't trust the shallow search: ask again at full depth.
+                if score > alpha {
+                    score = -self.negamax(&next, depth - 1, ply + 1, -alpha - 1, -alpha, true);
+                }
+                // Still better in a PV node: now get the exact score.
+                if pv_node && score > alpha {
+                    score = -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true);
+                }
+                score
+            };
             self.history.pop();
             if self.aborted {
                 return 0;
@@ -233,7 +275,6 @@ impl Searcher<'_> {
                 line[ply].extend_from_slice(&rest[0]);
                 if score >= beta {
                     // Captures are already tried early; remember quiet moves.
-                    let quiet = !mv.is_capture() && mv.promotion.is_none();
                     if quiet && self.killers[ply][0] != Some(mv) {
                         self.killers[ply] = [Some(mv), self.killers[ply][0]];
                     }

@@ -25,8 +25,8 @@ cargo build --release
 
 To play against it, add `target/release/chess-engine` as a UCI engine in a chess GUI.
 
-It searches with iterative deepening, alpha-beta, quiescence, a transposition table, killer moves and null-move
-pruning, and evaluates with tapered PeSTO piece-square tables. UCI options: `Hash` (MB) and `Move Overhead` (ms).
+It searches with iterative deepening, alpha-beta, quiescence, a transposition table, killer moves, null-move
+pruning and late move reductions, and evaluates with tapered PeSTO piece-square tables. UCI options: `Hash` (MB) and `Move Overhead` (ms).
 
 ```bash
 ./target/release/chess-engine bench           # fixed search: node count and speed
