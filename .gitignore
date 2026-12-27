@@ -9,3 +9,4 @@ __pycache__/
 # Saved engine binaries for match testing
 bin/
 match.pgn
+config.json
