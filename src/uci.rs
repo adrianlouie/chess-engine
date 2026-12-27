@@ -1,32 +1,105 @@
 //! UCI command loop.
 //!
 //! RULE: stdout must contain ONLY valid UCI. Debug prints go to stderr (eprintln!).
+//!
+//! The search runs on its own thread so this one can keep reading stdin and
+//! react to `stop`, `isready` and `quit` while the engine is thinking.
 
 use std::io::BufRead;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::movegen::{move_to_uci, parse_uci_move};
 use crate::position::{Position, START_FEN};
-use crate::search::search;
+use crate::search::{search, Limits, SearchResult, MATE, MATE_BOUND};
+use crate::types::Color;
 
-const DEFAULT_DEPTH: u32 = 4;
+/// Time held back on every move for the delay between engine and GUI.
+const MOVE_OVERHEAD_MS: u64 = 20;
+
+struct Engine {
+    pos: Position,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    /// The running search is `go infinite` and only ends on `stop`.
+    infinite: bool,
+}
+
+impl Engine {
+    /// Wait for the running search (if any) to print its bestmove.
+    fn wait(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                eprintln!("search thread panicked");
+            }
+        }
+    }
+
+    fn stop_search(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.wait();
+    }
+
+    fn go(&mut self, line: &str) {
+        self.stop_search();
+        self.stop.store(false, Ordering::Relaxed);
+        let (limits, infinite) = parse_go_command(line, self.pos.side_to_move);
+        self.infinite = infinite;
+        let pos = self.pos;
+        let stop = Arc::clone(&self.stop);
+        self.worker = Some(std::thread::spawn(move || {
+            let result = search(&pos, limits, &stop, print_info);
+            // UCI forbids answering `go infinite` before `stop` arrives.
+            while infinite && !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            // "0000" is the UCI way of saying there is no move (mate or stalemate).
+            let mv = result.best_move.map_or("0000".to_string(), |m| move_to_uci(&m));
+            println!("bestmove {mv}");
+        }));
+    }
+}
 
 /// Read commands from stdin until "quit" or EOF. Unknown commands are ignored.
 pub fn uci_loop() {
-    let mut pos = Position::startpos();
+    let mut engine = Engine {
+        pos: Position::startpos(),
+        stop: Arc::new(AtomicBool::new(false)),
+        worker: None,
+        infinite: false,
+    };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         match line.split_whitespace().next() {
             Some("uci") => println!("id name chess-engine\nid author Adrian\nuciok"),
             Some("isready") => println!("readyok"),
-            Some("ucinewgame") => pos = Position::startpos(),
-            Some("position") => match parse_position_command(&line) {
-                Ok(p) => pos = p,
-                Err(e) => eprintln!("bad position command: {e}"),
-            },
-            Some("go") => handle_go(&pos, &line),
-            Some("quit") => break,
+            Some("ucinewgame") => {
+                engine.stop_search();
+                engine.pos = Position::startpos();
+            }
+            Some("position") => {
+                engine.stop_search();
+                match parse_position_command(&line) {
+                    Ok(p) => engine.pos = p,
+                    Err(e) => eprintln!("bad position command: {e}"),
+                }
+            }
+            Some("go") => engine.go(&line),
+            Some("stop") => engine.stop_search(),
+            Some("quit") => {
+                engine.stop_search();
+                return;
+            }
             _ => {}
         }
+    }
+    // Input closed (for example piped commands): let a limited search finish.
+    if engine.infinite {
+        engine.stop_search();
+    } else {
+        engine.wait();
     }
 }
 
@@ -52,19 +125,66 @@ pub fn parse_position_command(line: &str) -> Result<Position, String> {
     Ok(pos)
 }
 
-/// Handle "go [depth N]": search and print "bestmove <move>".
-pub fn handle_go(pos: &Position, line: &str) {
-    let mut words = line.split_whitespace();
-    let depth = words
-        .find(|&w| w == "depth")
-        .and_then(|_| words.next())
-        .and_then(|d| d.parse().ok())
-        .unwrap_or(DEFAULT_DEPTH);
-    let result = search(pos, depth);
-    println!("info depth {depth} score cp {} nodes {}", result.score, result.nodes);
-    // "0000" is the UCI way of saying there is no move (mate or stalemate).
-    let mv = result.best_move.map_or("0000".to_string(), |m| move_to_uci(&m));
-    println!("bestmove {mv}");
+/// Turn a "go ..." line into search limits. The bool is true for `go infinite`
+/// (or a bare `go`), where we must wait for `stop`.
+pub fn parse_go_command(line: &str, side: Color) -> (Limits, bool) {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    // The number following `name`, if present. Some GUIs send negative clocks.
+    let value = |name: &str| -> Option<u64> {
+        let i = words.iter().position(|&w| w == name)?;
+        let n: i64 = words.get(i + 1)?.parse().ok()?;
+        Some(n.max(0) as u64)
+    };
+    let mut limits = Limits {
+        depth: value("depth").map(|d| d as u32),
+        nodes: value("nodes"),
+        ..Limits::default()
+    };
+    let (time, inc) = match side {
+        Color::White => ("wtime", "winc"),
+        Color::Black => ("btime", "binc"),
+    };
+    if let Some(ms) = value("movetime") {
+        let ms = ms.saturating_sub(MOVE_OVERHEAD_MS).max(1);
+        limits.hard_time = Some(Duration::from_millis(ms));
+    } else if let Some(left) = value(time) {
+        let inc = value(inc).unwrap_or(0);
+        // Soft limit: a slice of the clock plus part of the increment.
+        let soft = match value("movestogo") {
+            Some(n) => left / n.max(1),
+            None => left / 20 + inc / 2,
+        };
+        // Hard limit: never more than half of what is left.
+        let hard = (soft * 3)
+            .min(left / 2)
+            .saturating_sub(MOVE_OVERHEAD_MS)
+            .max(1);
+        limits.soft_time = Some(Duration::from_millis(soft.min(hard)));
+        limits.hard_time = Some(Duration::from_millis(hard));
+    }
+    let unlimited =
+        limits.depth.is_none() && limits.nodes.is_none() && limits.hard_time.is_none();
+    (limits, unlimited || words.contains(&"infinite"))
+}
+
+/// Report one completed depth.
+fn print_info(r: &SearchResult) {
+    let score = if r.score.abs() > MATE_BOUND {
+        // UCI counts mates in moves, not plies; negative means we get mated.
+        let moves = (MATE - r.score.abs() + 1) / 2;
+        format!("mate {}", if r.score > 0 { moves } else { -moves })
+    } else {
+        format!("cp {}", r.score)
+    };
+    let ms = r.time.as_millis() as u64;
+    let nps = r.nodes * 1000 / ms.max(1);
+    let pv: Vec<String> = r.pv.iter().map(move_to_uci).collect();
+    println!(
+        "info depth {} score {score} nodes {} nps {nps} time {ms} pv {}",
+        r.depth,
+        r.nodes,
+        pv.join(" ")
+    );
 }
 
 #[cfg(test)]
@@ -93,5 +213,28 @@ mod tests {
     fn bad_position_commands_are_errors() {
         assert!(parse_position_command("position").is_err());
         assert!(parse_position_command("position startpos moves e2e5").is_err());
+    }
+
+    #[test]
+    fn go_uses_the_clock_of_the_side_to_move() {
+        let line = "go wtime 60000 btime 2000 winc 1000 binc 0";
+        let (l, infinite) = parse_go_command(line, Color::White);
+        assert!(!infinite);
+        assert_eq!(l.soft_time, Some(Duration::from_millis(3500)));
+        assert_eq!(l.hard_time, Some(Duration::from_millis(10480)));
+        let (l, _) = parse_go_command(line, Color::Black);
+        assert_eq!(l.soft_time, Some(Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn go_variants() {
+        assert_eq!(parse_go_command("go depth 5", Color::White).0.depth, Some(5));
+        assert!(parse_go_command("go infinite", Color::White).1);
+        assert!(parse_go_command("go", Color::White).1);
+        let (l, _) = parse_go_command("go movetime 500", Color::White);
+        assert_eq!(l.hard_time, Some(Duration::from_millis(480)));
+        // An almost empty (or negative) clock still gets a tiny limit.
+        let (l, _) = parse_go_command("go wtime -5", Color::White);
+        assert_eq!(l.hard_time, Some(Duration::from_millis(1)));
     }
 }
