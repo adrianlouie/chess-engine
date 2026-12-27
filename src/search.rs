@@ -189,6 +189,22 @@ impl Searcher<'_> {
         }
 
         let in_check = pos.in_check();
+        // A "PV node" has a real window: we want its exact score, so be careful.
+        let pv_node = beta - alpha > 1;
+        // The evaluation before searching anything. Meaningless while in check.
+        let static_eval = if in_check { -INFINITY } else { evaluate(pos) };
+
+        // Reverse futility pruning: near the end of a line, a position far above
+        // beta is very unlikely to drop below it, so don't search it. The margin
+        // we ask for grows with the depth still left.
+        if !pv_node
+            && !in_check
+            && depth <= 8
+            && beta.abs() < MATE_BOUND
+            && static_eval - 80 * depth as i32 >= beta
+        {
+            return static_eval;
+        }
 
         // Null-move pruning: let the opponent move twice. If a shallower search
         // still says we are at or above beta, a real move would be even better.
@@ -199,7 +215,7 @@ impl Searcher<'_> {
             && depth >= 3
             && beta.abs() < MATE_BOUND
             && has_pieces(pos)
-            && evaluate(pos) >= beta
+            && static_eval >= beta
         {
             let reduction = 3 + depth / 3;
             let next = pos.make_null_move();
@@ -228,8 +244,6 @@ impl Searcher<'_> {
         let original_alpha = alpha;
         let mut best = -INFINITY;
         let mut best_move = None;
-        // A "PV node" has a real window: we want its exact score, so be careful.
-        let pv_node = beta - alpha > 1;
         for (i, mv) in moves.into_iter().enumerate() {
             // Late move reductions: moves are ordered best-first, so a quiet
             // move far down the list is unlikely to matter.

@@ -330,7 +330,7 @@ Idea: with good ordering, moves late in the list are rarely best, so search them
 
 ### 6.5 Reverse futility pruning (RFP, also called static null move)
 
-- [ ] Not PV, not in check, `depth <= 8`, and `eval - 80 * depth >= beta`: return `eval`. The position is so far above beta
+- [x] Not PV, not in check, `depth <= 8`, and `eval - 80 * depth >= beta`: return `eval`. The position is so far above beta
   that a shallow search won't bring it down.
 
 ### 6.6 Extensions and windows
@@ -627,3 +627,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/26 | Rating check against Stockfish 19, `UCI_Elo` 2200, book off | fixed 400 games | 8+0.08 | About 2150 | -41 (+-33) vs SF 2200; -65 without SF's 23 time forfeits | 400 | 3822691 |
 | 12/26 | Magic bitboards | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +80 (+-28) | 400 | 3822691 |
 | 12/26 | Late move reductions | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +202 (+-43) | 206 | 756463 |
+| 12/26 | Reverse futility pruning | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +49 (+-21) | 656 | 678396 |
