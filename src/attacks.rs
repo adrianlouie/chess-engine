@@ -96,12 +96,6 @@ fn tables() -> &'static Tables {
     TABLES.get_or_init(build_tables)
 }
 
-/// Precompute the leaper tables. Calling this is optional (the first lookup builds them
-/// on demand), but calling it at startup keeps the build cost out of the first search.
-pub fn init_tables() {
-    tables();
-}
-
 /// Squares a knight on `sq` attacks.
 pub fn knight_attacks(sq: Square) -> Bitboard {
     tables().knight[sq as usize]

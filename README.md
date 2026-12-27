@@ -1,7 +1,7 @@
 # chess-engine
 
 A UCI chess engine in Rust, built as a learning project (Dec 17–31). Bitboards, copy-make, alpha-beta.
-The engine logic is written by hand, day by day; see [docs/PLAN.md](docs/PLAN.md).
+It was built day by day; see [docs/PLAN.md](docs/PLAN.md).
 For the long-term plan to make it strong, see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Conventions
@@ -23,6 +23,15 @@ cargo build --release
 ./target/release/chess-engine perft 3 "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -"
 ```
 
+To play against it, add `target/release/chess-engine` as a UCI engine in a chess GUI.
+
+It searches with iterative deepening, alpha-beta, quiescence, a transposition table, killer moves and null-move
+pruning, and evaluates with tapered PeSTO piece-square tables. UCI options: `Hash` (MB) and `Move Overhead` (ms).
+
+```bash
+./target/release/chess-engine bench           # fixed search: node count and speed
+```
+
 Perft mode prints Stockfish-style divide output (`e2e4: 20` per root move, then `Nodes searched: N`).
 
 ## Tests
@@ -40,9 +49,17 @@ pip install -r python/requirements.txt
 python python/perft_check.py --stockfish /path/to/stockfish --depth 4
 ```
 
+## Match testing
+
+```bash
+cp target/release/chess-engine bin/old-engine   # before changing search or eval
+cargo build --release
+python/run_match.sh                             # new build against bin/old-engine
+```
+
 `perft_check.py` compares this engine's perft divide with Stockfish's `go perft N` and, with `--descend`,
 follows the first mismatching move down the tree to find the buggy position.
-`python/run_match.sh` is an example `cutechess-cli` command for comparing two engine binaries.
+`python/run_match.sh` uses `cutechess-cli` if installed, and otherwise `python/match.py` (needs only python-chess).
 
 ## Modules
 
@@ -59,3 +76,4 @@ follows the first mismatching move down the tree to find the buggy position.
 | `search.rs` | Negamax / alpha-beta search |
 | `zobrist.rs` | Zobrist hashing |
 | `tt.rs` | Transposition table |
+| `bench.rs` | Fixed-position benchmark |

@@ -12,3 +12,4 @@ Rust UCI chess engine (bitboards, copy-make). Learning project, schedule in `doc
 ## Commands
 - `cargo build --release`, `cargo test`, `cargo test --release -- --ignored`
 - `./target/release/chess-engine perft <depth> [fen]`
+- `./target/release/chess-engine bench` (node count must not change on speed-only edits)

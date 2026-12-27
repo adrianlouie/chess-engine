@@ -13,8 +13,8 @@ use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks,
 use crate::bitboard::{lsb, square_bb, Bitboard};
 use crate::movegen::Move;
 use crate::types::{
-    make_square, piece_from_char, piece_to_char, square_from_str, square_to_string, Color, Piece,
-    Square,
+    make_square, piece_from_char, piece_to_char, rank_of, square_from_str, square_to_string,
+    Color, Piece, Square,
 };
 use crate::zobrist::{castling_key, ep_key, hash_position, piece_key, side_key};
 
@@ -179,11 +179,38 @@ impl Position {
         if let Some(s) = fields.get(5) {
             pos.fullmove = s.parse().map_err(|_| format!("bad fullmove number '{s}'"))?;
         }
+        pos.validate()?;
         pos.hash = hash_position(&pos);
         Ok(pos)
     }
 
+    /// Reject positions that can't arise in a game and that move generation
+    /// would crash on.
+    fn validate(&self) -> Result<(), String> {
+        let pawns = self.by_piece[Piece::Pawn as usize];
+        if pawns & 0xFF00_0000_0000_00FF != 0 {
+            return Err("pawn on the first or last rank".to_string());
+        }
+        let us = self.side_to_move;
+        let them = us.opposite();
+        if self.is_square_attacked(self.king_square(them), us) {
+            return Err("the side that just moved is still in check".to_string());
+        }
+        if let Some(ep) = self.ep_square {
+            // The pawn that just double-pushed stands one step past `ep`.
+            let (rank, pawn_sq) = match us {
+                Color::White => (5, ep.wrapping_sub(8)),
+                Color::Black => (2, ep + 8),
+            };
+            if rank_of(ep) != rank || self.piece_at(pawn_sq) != Some((them, Piece::Pawn)) {
+                return Err("en passant square doesn't follow a double push".to_string());
+            }
+        }
+        Ok(())
+    }
+
     /// Serialize back to FEN. Round-tripping `from_fen(x).to_fen()` is a great test.
+    #[allow(clippy::wrong_self_convention)] // Position is Copy, but big to pass around.
     pub fn to_fen(&self) -> String {
         let mut out = String::new();
         for rank in (0..8u8).rev() {
@@ -459,6 +486,9 @@ mod tests {
             "4k3/8/8/8/8/8/8/4K3 w - e9",               // bad ep
             "4k3/8/8/8/8/8/8/4K3 w - - abc 1",          // bad counter
             "4k3/8/8/8/8/8/8/4K3 w -",                  // too few fields
+            "4k2P/8/8/8/8/8/8/4K3 w - -",               // pawn on the last rank
+            "4k3/8/8/8/8/8/8/4RK2 w - -",               // Black in check, White to move
+            "4k3/8/8/8/8/8/8/4K3 w - e6",               // ep with no pawn to take
         ] {
             assert!(Position::from_fen(bad).is_err(), "{bad:?} should be rejected");
         }

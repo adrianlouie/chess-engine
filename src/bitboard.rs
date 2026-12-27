@@ -13,6 +13,7 @@ pub fn square_bb(sq: Square) -> Bitboard {
 }
 
 /// Number of set bits.
+#[cfg(test)]
 pub fn popcount(bb: Bitboard) -> u32 {
     bb.count_ones()
 }
@@ -35,6 +36,7 @@ pub fn pop_lsb(bb: &mut Bitboard) -> Square {
 /// Pretty-print a bitboard as an 8x8 grid for debugging, rank 8 at the top,
 /// file a on the left. Return a String; the caller decides where to print it
 /// (use stderr in UCI mode!).
+#[allow(dead_code)] // Debugging helper: drop it into an eprintln! when needed.
 pub fn bb_to_string(bb: Bitboard) -> String {
     let mut out = String::new();
     for rank in (0..8).rev() {

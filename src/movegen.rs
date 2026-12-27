@@ -60,6 +60,9 @@ fn push_pawn_move(moves: &mut Vec<Move>, from: Square, to: Square, flags: u8, pr
     }
 }
 
+/// A function giving the squares a piece on `Square` attacks, given the occupancy.
+type AttackFn = fn(Square, Bitboard) -> Bitboard;
+
 /// Generate all pseudo-legal moves for the side to move: moves that obey piece
 /// movement rules but may leave the own king in check.
 /// Includes castling (only if rights exist, squares between are empty, and the
@@ -113,7 +116,7 @@ pub fn generate_pseudo_legal(pos: &Position) -> Vec<Move> {
 
     // ---- Knights, bishops, rooks, queens ----
     // Each piece attacks a set of squares; we may move to any that don't hold our own piece.
-    let pieces: [(Piece, fn(Square, Bitboard) -> Bitboard); 4] = [
+    let pieces: [(Piece, AttackFn); 4] = [
         (Piece::Knight, |sq, _| knight_attacks(sq)),
         (Piece::Bishop, bishop_attacks),
         (Piece::Rook, rook_attacks),

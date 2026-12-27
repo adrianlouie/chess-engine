@@ -127,7 +127,7 @@ impl Searcher<'_> {
             self.aborted = true;
         }
         // Reading the clock isn't free, so only do it now and then.
-        if self.nodes % 1024 == 0 {
+        if self.nodes.is_multiple_of(1024) {
             let too_long = self.limits.hard_time.is_some_and(|t| self.start.elapsed() >= t);
             if too_long || self.stop.load(Ordering::Relaxed) {
                 self.aborted = true;

@@ -2,6 +2,7 @@
 //!
 //! Usage:
 //!   chess-engine perft <depth> [fen]   run perft divide (default FEN: start position)
+//!   chess-engine bench [depth]         search fixed positions, print nodes and speed
 //!   chess-engine                       start the UCI loop on stdin/stdout
 //!
 //! Conventions (see README.md):
@@ -9,9 +10,8 @@
 //! - Color: White = 0, Black = 1.
 //! - In UCI mode stdout carries ONLY valid UCI. Debug output goes to stderr (eprintln!).
 
-#![allow(dead_code, unused_variables)]
-
 mod attacks;
+mod bench;
 mod bitboard;
 mod eval;
 mod movegen;
@@ -50,6 +50,9 @@ fn main() {
             }
         };
         perft::perft_divide(&pos, depth);
+    } else if args.len() >= 2 && args[1] == "bench" {
+        let depth = args.get(2).and_then(|d| d.parse().ok());
+        bench::bench(depth.unwrap_or(bench::DEFAULT_DEPTH));
     } else {
         uci::uci_loop();
     }

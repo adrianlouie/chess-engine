@@ -17,9 +17,10 @@ use crate::search::{search, Limits, SearchResult, MATE, MATE_BOUND};
 use crate::tt::TranspositionTable;
 use crate::types::Color;
 
-/// Time held back on every move for the delay between engine and GUI.
+/// Default for the time held back on every move for engine-to-GUI delay.
 const MOVE_OVERHEAD_MS: u64 = 20;
 const HASH_MB: usize = 16;
+const MAX_HASH_MB: usize = 1024;
 
 struct Engine {
     pos: Position,
@@ -31,6 +32,7 @@ struct Engine {
     worker: Option<JoinHandle<()>>,
     /// The running search is `go infinite` and only ends on `stop`.
     infinite: bool,
+    move_overhead_ms: u64,
 }
 
 impl Engine {
@@ -51,7 +53,8 @@ impl Engine {
     fn go(&mut self, line: &str) {
         self.stop_search();
         self.stop.store(false, Ordering::Relaxed);
-        let (limits, infinite) = parse_go_command(line, self.pos.side_to_move);
+        let (limits, infinite) =
+            parse_go_command(line, self.pos.side_to_move, self.move_overhead_ms);
         self.infinite = infinite;
         let pos = self.pos;
         let history = self.history.clone();
@@ -73,6 +76,28 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Handle "setoption name <name> value <number>".
+    fn set_option(&mut self, line: &str) {
+        let Some((name, value)) = line
+            .split_once("name ")
+            .and_then(|(_, rest)| rest.split_once(" value "))
+        else {
+            return;
+        };
+        let Ok(value) = value.trim().parse::<u64>() else { return };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "hash" => {
+                self.stop_search();
+                let mb = (value as usize).clamp(1, MAX_HASH_MB);
+                self.tt = Arc::new(Mutex::new(TranspositionTable::new(mb)));
+            }
+            "move overhead" => self.move_overhead_ms = value.min(5000),
+            _ => {}
+        }
+    }
+}
+
 /// Read commands from stdin until "quit" or EOF. Unknown commands are ignored.
 pub fn uci_loop() {
     let mut engine = Engine {
@@ -82,11 +107,20 @@ pub fn uci_loop() {
         stop: Arc::new(AtomicBool::new(false)),
         worker: None,
         infinite: false,
+        move_overhead_ms: MOVE_OVERHEAD_MS,
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         match line.split_whitespace().next() {
-            Some("uci") => println!("id name chess-engine\nid author Adrian\nuciok"),
+            Some("uci") => {
+                println!("id name chess-engine\nid author Adrian");
+                println!("option name Hash type spin default {HASH_MB} min 1 max {MAX_HASH_MB}");
+                println!(
+                    "option name Move Overhead type spin default {MOVE_OVERHEAD_MS} min 0 max 5000"
+                );
+                println!("uciok");
+            }
+            Some("setoption") => engine.set_option(&line),
             Some("isready") => println!("readyok"),
             Some("ucinewgame") => {
                 engine.stop_search();
@@ -106,6 +140,8 @@ pub fn uci_loop() {
             }
             Some("go") => engine.go(&line),
             Some("stop") => engine.stop_search(),
+            // Not part of UCI: show the current position, for debugging.
+            Some("d") => eprintln!("{}", engine.pos.to_fen()),
             Some("quit") => {
                 engine.stop_search();
                 return;
@@ -148,7 +184,7 @@ pub fn parse_position_command(line: &str) -> Result<(Position, Vec<u64>), String
 
 /// Turn a "go ..." line into search limits. The bool is true for `go infinite`
 /// (or a bare `go`), where we must wait for `stop`.
-pub fn parse_go_command(line: &str, side: Color) -> (Limits, bool) {
+pub fn parse_go_command(line: &str, side: Color, overhead_ms: u64) -> (Limits, bool) {
     let words: Vec<&str> = line.split_whitespace().collect();
     // The number following `name`, if present. Some GUIs send negative clocks.
     let value = |name: &str| -> Option<u64> {
@@ -166,7 +202,7 @@ pub fn parse_go_command(line: &str, side: Color) -> (Limits, bool) {
         Color::Black => ("btime", "binc"),
     };
     if let Some(ms) = value("movetime") {
-        let ms = ms.saturating_sub(MOVE_OVERHEAD_MS).max(1);
+        let ms = ms.saturating_sub(overhead_ms).max(1);
         limits.hard_time = Some(Duration::from_millis(ms));
     } else if let Some(left) = value(time) {
         let inc = value(inc).unwrap_or(0);
@@ -178,7 +214,7 @@ pub fn parse_go_command(line: &str, side: Color) -> (Limits, bool) {
         // Hard limit: never more than half of what is left.
         let hard = (soft * 3)
             .min(left / 2)
-            .saturating_sub(MOVE_OVERHEAD_MS)
+            .saturating_sub(overhead_ms)
             .max(1);
         limits.soft_time = Some(Duration::from_millis(soft.min(hard)));
         limits.hard_time = Some(Duration::from_millis(hard));
@@ -240,23 +276,23 @@ mod tests {
     #[test]
     fn go_uses_the_clock_of_the_side_to_move() {
         let line = "go wtime 60000 btime 2000 winc 1000 binc 0";
-        let (l, infinite) = parse_go_command(line, Color::White);
+        let (l, infinite) = parse_go_command(line, Color::White, 20);
         assert!(!infinite);
         assert_eq!(l.soft_time, Some(Duration::from_millis(3500)));
         assert_eq!(l.hard_time, Some(Duration::from_millis(10480)));
-        let (l, _) = parse_go_command(line, Color::Black);
+        let (l, _) = parse_go_command(line, Color::Black, 20);
         assert_eq!(l.soft_time, Some(Duration::from_millis(100)));
     }
 
     #[test]
     fn go_variants() {
-        assert_eq!(parse_go_command("go depth 5", Color::White).0.depth, Some(5));
-        assert!(parse_go_command("go infinite", Color::White).1);
-        assert!(parse_go_command("go", Color::White).1);
-        let (l, _) = parse_go_command("go movetime 500", Color::White);
+        assert_eq!(parse_go_command("go depth 5", Color::White, 20).0.depth, Some(5));
+        assert!(parse_go_command("go infinite", Color::White, 20).1);
+        assert!(parse_go_command("go", Color::White, 20).1);
+        let (l, _) = parse_go_command("go movetime 500", Color::White, 20);
         assert_eq!(l.hard_time, Some(Duration::from_millis(480)));
         // An almost empty (or negative) clock still gets a tiny limit.
-        let (l, _) = parse_go_command("go wtime -5", Color::White);
+        let (l, _) = parse_go_command("go wtime -5", Color::White, 20);
         assert_eq!(l.hard_time, Some(Duration::from_millis(1)));
     }
 }
