@@ -89,7 +89,7 @@ in `python/openings.epd`. Without fastchess it falls back to `python/match.py` (
 | `types.rs` | Color, Piece, square helpers |
 | `bitboard.rs` | Bitboard type and bit tricks |
 | `position.rs` | Position, FEN, make_move |
-| `attacks.rs` | Leaper tables and slider attacks |
+| `attacks.rs` | Leaper tables and slider attacks (magic bitboards) |
 | `movegen.rs` | Move struct, pseudo-legal and legal generation |
 | `perft.rs` | Perft and perft divide |
 | `uci.rs` | UCI protocol loop |

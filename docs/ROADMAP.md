@@ -381,7 +381,7 @@ controls, less at long ones. Profile first; don't guess.
 
 ### 7.2 The usual wins, roughly in order of value
 
-- [ ] **Magic bitboards for sliders.** Replace ray-walking in `rook_attacks` and `bishop_attacks` with "fancy magics":
+- [x] **Magic bitboards for sliders.** Replace ray-walking in `rook_attacks` and `bishop_attacks` with "fancy magics":
   mask the relevant blockers, multiply by a magic number, shift, and look up a precomputed table (about 800 KB for rooks,
   41 KB for bishops). This machine is **Apple Silicon (arm64)**, so PEXT, the x86 BMI2 alternative, isn't available.
   Magics are the right choice here. Find magics at startup by random trial (takes milliseconds) or hardcode published ones.
@@ -625,3 +625,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/26 | Transposition table, Zobrist, draw detection | fixed 200 games | 4+0.04 | Better | +191 (+150 to +237) | 200 | |
 | 12/26 | Killer moves and null move (tested together) | fixed 200 games | 4+0.04 | Better | +160 (+115 to +210) | 200 | 3822691 |
 | 12/26 | Rating check against Stockfish 19, `UCI_Elo` 2200, book off | fixed 400 games | 8+0.08 | About 2150 | -41 (+-33) vs SF 2200; -65 without SF's 23 time forfeits | 400 | 3822691 |
+| 12/26 | Magic bitboards | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +80 (+-28) | 400 | 3822691 |
