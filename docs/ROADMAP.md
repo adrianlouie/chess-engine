@@ -624,3 +624,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 |---|---|---|---|---|---|---|---|
 | 12/26 | Transposition table, Zobrist, draw detection | fixed 200 games | 4+0.04 | Better | +191 (+150 to +237) | 200 | |
 | 12/26 | Killer moves and null move (tested together) | fixed 200 games | 4+0.04 | Better | +160 (+115 to +210) | 200 | 3822691 |
+| 12/26 | Rating check against Stockfish 19, `UCI_Elo` 2200, book off | fixed 400 games | 8+0.08 | About 2150 | -41 (+-33) vs SF 2200; -65 without SF's 23 time forfeits | 400 | 3822691 |
