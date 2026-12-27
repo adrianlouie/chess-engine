@@ -7,20 +7,26 @@
 
 use std::io::BufRead;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::movegen::{move_to_uci, parse_uci_move};
 use crate::position::{Position, START_FEN};
 use crate::search::{search, Limits, SearchResult, MATE, MATE_BOUND};
+use crate::tt::TranspositionTable;
 use crate::types::Color;
 
 /// Time held back on every move for the delay between engine and GUI.
 const MOVE_OVERHEAD_MS: u64 = 20;
+const HASH_MB: usize = 16;
 
 struct Engine {
     pos: Position,
+    /// Hashes of the game positions before `pos`, for repetition detection.
+    history: Vec<u64>,
+    /// Shared with the search thread, which holds the lock while it runs.
+    tt: Arc<Mutex<TranspositionTable>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     /// The running search is `go infinite` and only ends on `stop`.
@@ -48,9 +54,14 @@ impl Engine {
         let (limits, infinite) = parse_go_command(line, self.pos.side_to_move);
         self.infinite = infinite;
         let pos = self.pos;
+        let history = self.history.clone();
+        let tt = Arc::clone(&self.tt);
         let stop = Arc::clone(&self.stop);
         self.worker = Some(std::thread::spawn(move || {
-            let result = search(&pos, limits, &stop, print_info);
+            // If an earlier search panicked the lock is "poisoned"; the table is
+            // only a cache, so carry on with it.
+            let mut tt = tt.lock().unwrap_or_else(|e| e.into_inner());
+            let result = search(&pos, &history, limits, &mut tt, &stop, print_info);
             // UCI forbids answering `go infinite` before `stop` arrives.
             while infinite && !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(2));
@@ -66,6 +77,8 @@ impl Engine {
 pub fn uci_loop() {
     let mut engine = Engine {
         pos: Position::startpos(),
+        history: Vec::new(),
+        tt: Arc::new(Mutex::new(TranspositionTable::new(HASH_MB))),
         stop: Arc::new(AtomicBool::new(false)),
         worker: None,
         infinite: false,
@@ -78,11 +91,16 @@ pub fn uci_loop() {
             Some("ucinewgame") => {
                 engine.stop_search();
                 engine.pos = Position::startpos();
+                engine.history.clear();
+                engine.tt.lock().unwrap_or_else(|e| e.into_inner()).clear();
             }
             Some("position") => {
                 engine.stop_search();
                 match parse_position_command(&line) {
-                    Ok(p) => engine.pos = p,
+                    Ok((pos, history)) => {
+                        engine.pos = pos;
+                        engine.history = history;
+                    }
                     Err(e) => eprintln!("bad position command: {e}"),
                 }
             }
@@ -103,8 +121,9 @@ pub fn uci_loop() {
     }
 }
 
-/// Handle "position [startpos | fen <fen>] [moves ...]".
-pub fn parse_position_command(line: &str) -> Result<Position, String> {
+/// Handle "position [startpos | fen <fen>] [moves ...]". Also returns the
+/// hashes of the positions passed through on the way.
+pub fn parse_position_command(line: &str) -> Result<(Position, Vec<u64>), String> {
     let mut words = line.split_whitespace().skip(1).peekable();
     let fen = match words.next() {
         Some("startpos") => START_FEN.to_string(),
@@ -118,11 +137,13 @@ pub fn parse_position_command(line: &str) -> Result<Position, String> {
         _ => return Err("expected 'startpos' or 'fen'".to_string()),
     };
     let mut pos = Position::from_fen(&fen)?;
+    let mut history = Vec::new();
     for text in words.skip_while(|&w| w == "moves") {
         let mv = parse_uci_move(&pos, text).ok_or_else(|| format!("illegal move '{text}'"))?;
+        history.push(pos.hash);
         pos = pos.make_move(&mv);
     }
-    Ok(pos)
+    Ok((pos, history))
 }
 
 /// Turn a "go ..." line into search limits. The bool is true for `go infinite`
@@ -193,7 +214,8 @@ mod tests {
 
     #[test]
     fn position_startpos_with_moves() {
-        let p = parse_position_command("position startpos moves e2e4 e7e5 g1f3").unwrap();
+        let (p, history) = parse_position_command("position startpos moves e2e4 e7e5 g1f3").unwrap();
+        assert_eq!(history.len(), 3);
         assert_eq!(
             p.to_fen(),
             "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
@@ -203,9 +225,9 @@ mod tests {
     #[test]
     fn position_fen_with_and_without_moves() {
         let fen = "4k3/8/8/8/8/8/8/R3K3 w Q - 0 1";
-        let p = parse_position_command(&format!("position fen {fen}")).unwrap();
+        let (p, _) = parse_position_command(&format!("position fen {fen}")).unwrap();
         assert_eq!(p.to_fen(), fen);
-        let p = parse_position_command(&format!("position fen {fen} moves e1c1")).unwrap();
+        let (p, _) = parse_position_command(&format!("position fen {fen} moves e1c1")).unwrap();
         assert_eq!(p.to_fen(), "4k3/8/8/8/8/8/8/2KR4 b - - 1 1");
     }
 

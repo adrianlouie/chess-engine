@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::eval::{evaluate, piece_value};
 use crate::movegen::{generate_legal, Move};
 use crate::position::Position;
+use crate::tt::{score_from_tt, score_to_tt, Bound, TTEntry, TranspositionTable};
 use crate::types::Piece;
 
 pub const INFINITY: i32 = 32000;
@@ -42,33 +43,38 @@ pub struct SearchResult {
 struct Searcher<'a> {
     limits: Limits,
     stop: &'a AtomicBool,
+    tt: &'a mut TranspositionTable,
+    /// Hashes of every earlier position: the game so far, then the search path.
+    history: Vec<u64>,
     start: Instant,
     nodes: u64,
     /// Depth 1 must finish so there is always a move to play.
     can_abort: bool,
     aborted: bool,
-    /// The previous depth's best move, tried first at the root.
-    root_first: Option<Move>,
     /// pv[ply] is the best line found from that ply.
     pv: Vec<Vec<Move>>,
 }
 
 /// Iterative deepening: search depth 1, 2, 3... until a limit is hit, and
 /// return the last depth that finished. `on_depth` is called after each one.
+/// `history` holds the hashes of the positions played before `pos`.
 pub fn search(
     pos: &Position,
+    history: &[u64],
     limits: Limits,
+    tt: &mut TranspositionTable,
     stop: &AtomicBool,
     mut on_depth: impl FnMut(&SearchResult),
 ) -> SearchResult {
     let mut s = Searcher {
         limits,
         stop,
+        tt,
+        history: history.to_vec(),
         start: Instant::now(),
         nodes: 0,
         can_abort: false,
         aborted: false,
-        root_first: None,
         pv: vec![Vec::new(); MAX_PLY + 1],
     };
     let mut result = SearchResult {
@@ -96,7 +102,6 @@ pub fn search(
         };
         on_depth(&result);
         s.can_abort = true;
-        s.root_first = result.best_move;
         let out_of_time = limits.soft_time.is_some_and(|t| s.start.elapsed() >= t);
         // No legal moves: deeper searches can't change anything.
         if out_of_time || result.best_move.is_none() || stop.load(Ordering::Relaxed) {
@@ -139,22 +144,46 @@ impl Searcher<'_> {
         if self.aborted {
             return 0;
         }
+        // Not at the root: there we still need to pick a move.
+        if ply > 0 && self.is_draw(pos) {
+            return 0;
+        }
+
+        let entry = self.tt.probe(pos.hash);
+        if let Some(e) = entry {
+            if ply > 0 && e.depth >= depth {
+                let score = score_from_tt(e.score, ply);
+                let usable = match e.bound {
+                    Bound::Exact => true,
+                    Bound::Lower => score >= beta,
+                    Bound::Upper => score <= alpha,
+                };
+                if usable {
+                    return score;
+                }
+            }
+        }
 
         let mut moves = generate_legal(pos);
         if moves.is_empty() {
             return if pos.in_check() { -MATE + ply as i32 } else { 0 };
         }
-        let first = if ply == 0 { self.root_first } else { None };
-        order_moves(pos, &mut moves, first);
+        // Even from a shallower search, the stored move is the best first guess.
+        order_moves(pos, &mut moves, entry.and_then(|e| e.best_move));
 
+        let original_alpha = alpha;
         let mut best = -INFINITY;
+        let mut best_move = None;
         for mv in moves {
+            self.history.push(pos.hash);
             let score = -self.negamax(&pos.make_move(&mv), depth - 1, ply + 1, -beta, -alpha);
+            self.history.pop();
             if self.aborted {
                 return 0;
             }
             best = best.max(score);
             if score > alpha {
+                best_move = Some(mv);
                 alpha = score;
                 let (line, rest) = self.pv.split_at_mut(ply + 1);
                 line[ply].clear();
@@ -165,7 +194,40 @@ impl Searcher<'_> {
                 }
             }
         }
+
+        let bound = if best >= beta {
+            Bound::Lower
+        } else if best > original_alpha {
+            Bound::Exact
+        } else {
+            Bound::Upper
+        };
+        self.tt.store(TTEntry {
+            key: pos.hash,
+            // If no move raised alpha, keep the move we already knew about.
+            best_move: best_move.or(entry.and_then(|e| e.best_move)),
+            score: score_to_tt(best, ply),
+            depth,
+            bound,
+        });
         best
+    }
+
+    /// Draw by repetition, the fifty-move rule or insufficient material.
+    fn is_draw(&self, pos: &Position) -> bool {
+        // Only positions since the last capture or pawn move can repeat, and
+        // only every second one has the same side to move.
+        let repeated = self
+            .history
+            .iter()
+            .rev()
+            .take(pos.halfmove as usize)
+            .skip(1)
+            .step_by(2)
+            .any(|&h| h == pos.hash);
+        // Checkmate on the hundredth half-move still counts as checkmate.
+        let fifty = pos.halfmove >= 100 && (!pos.in_check() || !generate_legal(pos).is_empty());
+        repeated || fifty || insufficient_material(pos)
     }
 
     /// At the horizon, keep playing captures until the position is quiet, so we
@@ -216,6 +278,14 @@ impl Searcher<'_> {
     }
 }
 
+/// Neither side can ever mate: bare kings, or one knight or bishop extra.
+fn insufficient_material(pos: &Position) -> bool {
+    let kings = pos.by_piece[Piece::King as usize];
+    let minors = pos.by_piece[Piece::Knight as usize] | pos.by_piece[Piece::Bishop as usize];
+    let rest = pos.occupied() & !kings;
+    rest & !minors == 0 && rest.count_ones() <= 1
+}
+
 /// Sort moves so the likely best come first, which lets alpha-beta cut more.
 /// Order: `first`, then captures (biggest victim by smallest attacker) and
 /// promotions, then everything else.
@@ -251,7 +321,12 @@ mod tests {
     fn run(fen: &str, depth: u32) -> SearchResult {
         let pos = Position::from_fen(fen).unwrap();
         let limits = Limits { depth: Some(depth), ..Limits::default() };
-        search(&pos, limits, &AtomicBool::new(false), |_| {})
+        run_with(&pos, &[], limits, false)
+    }
+
+    fn run_with(pos: &Position, history: &[u64], limits: Limits, stop: bool) -> SearchResult {
+        let mut tt = TranspositionTable::new(4);
+        search(pos, history, limits, &mut tt, &AtomicBool::new(stop), |_| {})
     }
 
     fn best(fen: &str, depth: u32) -> String {
@@ -295,14 +370,33 @@ mod tests {
     #[test]
     fn a_stopped_search_still_has_a_move() {
         let limits = Limits::default();
-        let r = search(&Position::startpos(), limits, &AtomicBool::new(true), |_| {});
+        let r = run_with(&Position::startpos(), &[], limits, true);
         assert!(r.best_move.is_some());
     }
 
     #[test]
     fn node_limit_is_respected() {
         let limits = Limits { nodes: Some(5000), ..Limits::default() };
-        let r = search(&Position::startpos(), limits, &AtomicBool::new(false), |_| {});
+        let r = run_with(&Position::startpos(), &[], limits, false);
         assert_eq!(r.nodes, 5000);
+    }
+
+    #[test]
+    fn repetition_is_a_draw() {
+        // White is a queen down but can repeat: Kh1 gets back to an old position.
+        let pos = Position::from_fen("7k/8/8/8/8/8/q7/6K1 w - - 8 20").unwrap();
+        let old = Position::from_fen("7k/8/8/8/8/8/q7/7K b - - 5 18").unwrap();
+        // Four half-moves before the position after g1h1.
+        let history = [old.hash, 1, 2];
+        let limits = Limits { depth: Some(3), ..Limits::default() };
+        let r = run_with(&pos, &history, limits, false);
+        assert_eq!(move_to_uci(&r.best_move.unwrap()), "g1h1");
+        assert_eq!(r.score, 0);
+    }
+
+    #[test]
+    fn dead_positions_score_zero() {
+        assert_eq!(run("4k3/8/8/8/8/8/8/3NK3 w - - 0 1", 3).score, 0);
+        assert_eq!(run("4k3/8/8/8/8/8/8/3RK3 w - - 100 80", 3).score, 0);
     }
 }

@@ -16,6 +16,7 @@ use crate::types::{
     make_square, piece_from_char, piece_to_char, square_from_str, square_to_string, Color, Piece,
     Square,
 };
+use crate::zobrist::{castling_key, ep_key, hash_position, piece_key, side_key};
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -41,6 +42,8 @@ pub struct Position {
     pub halfmove: u32,
     /// Starts at 1, incremented after Black moves.
     pub fullmove: u32,
+    /// Zobrist key, kept up to date by `make_move` (see zobrist.rs).
+    pub hash: u64,
 }
 
 /// Castling rights cleared when a move starts or ends on `sq`.
@@ -68,6 +71,7 @@ impl Position {
             ep_square: None,
             halfmove: 0,
             fullmove: 1,
+            hash: 0,
         }
     }
 
@@ -77,6 +81,7 @@ impl Position {
         self.by_color[color as usize] |= bit;
         self.by_piece[piece as usize] |= bit;
         self.board[sq as usize] = Some((color, piece));
+        self.hash ^= piece_key(color, piece, sq);
     }
 
     /// The standard starting position.
@@ -174,6 +179,7 @@ impl Position {
         if let Some(s) = fields.get(5) {
             pos.fullmove = s.parse().map_err(|_| format!("bad fullmove number '{s}'"))?;
         }
+        pos.hash = hash_position(&pos);
         Ok(pos)
     }
 
@@ -330,6 +336,12 @@ impl Position {
             p.fullmove += 1;
         }
         p.side_to_move = them;
+        // Pieces were hashed by put/remove above; now swap the old state bits.
+        p.hash ^= side_key()
+            ^ castling_key(self.castling)
+            ^ castling_key(p.castling)
+            ^ ep_key(self)
+            ^ ep_key(&p);
         p
     }
 
@@ -340,6 +352,7 @@ impl Position {
         self.by_color[color as usize] &= !bit;
         self.by_piece[piece as usize] &= !bit;
         self.board[sq as usize] = None;
+        self.hash ^= piece_key(color, piece, sq);
     }
 }
 
