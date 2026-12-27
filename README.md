@@ -34,6 +34,16 @@ pruning, and evaluates with tapered PeSTO piece-square tables. UCI options: `Has
 
 Perft mode prints Stockfish-style divide output (`e2e4: 20` per root move, then `Nodes searched: N`).
 
+## Play against it
+
+Build the engine, then open [Cute Chess](https://github.com/cutechess/cutechess) (built from source in `~/cutechess`):
+
+```bash
+~/cutechess/build/cutechess
+```
+
+Choose Game > New, set one side to Human and the other to CPU with `chess-engine`.
+
 ## Tests
 
 ```bash
@@ -59,7 +69,8 @@ python/run_match.sh                             # new build against bin/old-engi
 
 `perft_check.py` compares this engine's perft divide with Stockfish's `go perft N` and, with `--descend`,
 follows the first mismatching move down the tree to find the buggy position.
-`python/run_match.sh` uses `cutechess-cli` if installed, and otherwise `python/match.py` (needs only python-chess).
+`python/run_match.sh` runs an SPRT test with fastchess (`~/fastchess/fastchess`, or set `FASTCHESS`), using the openings
+in `python/openings.epd`. Without fastchess it falls back to `python/match.py` (needs only python-chess).
 
 ## Modules
 

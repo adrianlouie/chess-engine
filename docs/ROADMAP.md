@@ -109,7 +109,7 @@ Everything after this point depends on it.
 
 ### 3.1 `bench` command
 
-- [ ] Add `chess-engine bench` to `main.rs`. It searches a fixed list of about 30-50 varied positions (openings,
+- [x] Add `chess-engine bench` to `main.rs`. It searches a fixed list of about 30-50 varied positions (openings,
   middlegames, endgames, tactical positions) to a fixed depth, then prints the total nodes and nodes per second:
   `12345678 nodes 1500000 nps`.
 - The node count is the engine's fingerprint. It must be identical across runs and machines (single thread, cleared TT
@@ -120,14 +120,15 @@ Everything after this point depends on it.
 
 ### 3.2 Match runner
 
-- [ ] Install a match runner. **fastchess** (github.com/Disservin/fastchess) is the modern choice and is what most
+- [x] Install a match runner. **fastchess** (github.com/Disservin/fastchess) is the modern choice and is what most
   engine developers use now. **cutechess-cli** (github.com/cutechess/cutechess) also works and is what
-  `python/run_match.sh` targets. Both build from source; neither is installed on this machine yet.
+  `python/run_match.sh` targets. Both build from source. On this machine fastchess is in `~/fastchess`, and
+  `run_match.sh` uses it.
 - [ ] Install Stockfish for perft checking: `brew install stockfish`. It's needed by `python/perft_check.py`.
 - [ ] Get an opening book. Engines are deterministic, so without varied openings you'd play the same game over and over.
   Use one from github.com/official-stockfish/books, for example `8moves_v3.pgn` (balanced) or one of the `UHO_*` books
   (unbalanced, which makes it easier to detect differences between engines).
-- [ ] Keep old binaries: `cp target/release/chess-engine bin/engine-<short-commit>`, and add `bin/` to `.gitignore`.
+- [x] Keep old binaries: `cp target/release/chess-engine bin/engine-<short-commit>`, and add `bin/` to `.gitignore`.
 
 ### 3.3 SPRT: how to decide whether a change is good
 
@@ -167,8 +168,8 @@ Results to watch: **H1 accepted** means merge the change. **H0 accepted** means 
 
 ### 4.1 Move generation
 
-- [ ] Perft matches all 4 test positions: `cargo test --release -- --ignored`.
-- [ ] Add more positions as you find bugs. The Chess Programming Wiki's "Perft Results" page has more, including
+- [x] Perft matches all 4 test positions: `cargo test --release -- --ignored`.
+- [x] Add more positions as you find bugs. The Chess Programming Wiki's "Perft Results" page has more, including
   promotion-heavy and en passant edge cases.
 - [ ] Use `python/perft_check.py --descend` to find the exact position where a count goes wrong.
 - Edge cases that break most first attempts:
@@ -180,14 +181,14 @@ Results to watch: **H1 accepted** means merge the change. **H0 accepted** means 
 
 ### 4.2 UCI and threading
 
-- [ ] **Search runs on its own thread.** The main thread keeps reading stdin, so `stop`, `isready` and `quit` work during a
+- [x] **Search runs on its own thread.** The main thread keeps reading stdin, so `stop`, `isready` and `quit` work during a
   search. Share an `Arc<AtomicBool>` stop flag. See [Rust notes](#14-rust-notes-for-this-project).
-- [ ] Support `go` with `wtime btime winc binc movestogo movetime depth nodes infinite`.
+- [x] Support `go` with `wtime btime winc binc movestogo movetime depth nodes infinite`.
 - [ ] Print `info depth D seldepth S score cp X nodes N nps N time T hashfull H pv ...` after each iteration.
-- [ ] Print mate scores as `score mate N` (moves, not plies). With `MATE = 31000` and the score at the root:
+- [x] Print mate scores as `score mate N` (moves, not plies). With `MATE = 31000` and the score at the root:
   - Mating: `N = (MATE - score + 1) / 2`.
   - Being mated: `N = -(MATE + score) / 2`.
-- [ ] Always print exactly one `bestmove`, even when stopped at depth 1. A missing bestmove forfeits the game.
+- [x] Always print exactly one `bestmove`, even when stopped at depth 1. A missing bestmove forfeits the game.
 - [ ] UCI options: `Hash` (MB), `Threads` (1 for now), `Move Overhead` (ms, default about 10-30). The overhead absorbs
   GUI and OS latency so you don't lose on time.
 
@@ -208,11 +209,11 @@ Results to watch: **H1 accepted** means merge the change. **H0 accepted** means 
 
 ### 5.1 Negamax with alpha-beta
 
-- [ ] Fail-soft negamax: return the best score found, even if it's outside the `[alpha, beta]` window. Most modern engines
+- [x] Fail-soft negamax: return the best score found, even if it's outside the `[alpha, beta]` window. Most modern engines
   use fail-soft and it gives better TT bounds.
-- [ ] No legal moves: return `-MATE + ply` if in check (checkmate), `0` otherwise (stalemate). Using `ply` makes shorter
+- [x] No legal moves: return `-MATE + ply` if in check (checkmate), `0` otherwise (stalemate). Using `ply` makes shorter
   mates score higher.
-- [ ] Collect the principal variation with a triangular PV table (one array per ply), not from the TT.
+- [x] Collect the principal variation with a triangular PV table (one array per ply), not from the TT.
 - Keep `INFINITY = 32000` as in `search.rs`. Never use `i32::MIN`: `-i32::MIN` overflows.
 
 ### 5.2 Quiescence search
@@ -220,44 +221,44 @@ Results to watch: **H1 accepted** means merge the change. **H0 accepted** means 
 The single biggest early gain. Without it the engine stops searching in the middle of a capture sequence and thinks it's
 winning a queen it's about to lose (the **horizon effect**).
 
-- [ ] At depth 0, call `quiescence` instead of `evaluate`.
-- [ ] **Stand pat:** `eval = evaluate(pos)`. If `eval >= beta`, return `eval`. Otherwise raise alpha to `eval`.
-- [ ] Then search only captures (and queen promotions), ordered by MVV-LVA.
+- [x] At depth 0, call `quiescence` instead of `evaluate`.
+- [x] **Stand pat:** `eval = evaluate(pos)`. If `eval >= beta`, return `eval`. Otherwise raise alpha to `eval`.
+- [x] Then search only captures (and queen promotions), ordered by MVV-LVA.
 - Don't stand pat when in check. The simple fix: when in check, search all evasions instead.
 
 ### 5.3 MVV-LVA ordering
 
-- [ ] Most Valuable Victim, Least Valuable Attacker: score captures as `victim_value * 10 - attacker_value`, then sort.
+- [x] Most Valuable Victim, Least Valuable Attacker: score captures as `victim_value * 10 - attacker_value`, then sort.
   PxQ comes first and QxP last.
 - Use a "pick the best remaining move" selection loop instead of sorting the whole list. Often a cutoff happens after
   1-2 moves, and the rest never needs sorting.
 
 ### 5.4 Iterative deepening
 
-- [ ] Search depth 1, then 2, then 3, and so on until time runs out. It sounds wasteful but is faster overall, because each
+- [x] Search depth 1, then 2, then 3, and so on until time runs out. It sounds wasteful but is faster overall, because each
   iteration fills the TT and move-ordering tables for the next.
 - It's also what makes time control work: you always have a completed result ready.
 
 ### 5.5 Piece-square tables (PeSTO)
 
-- [ ] Replace material-only eval with **PeSTO's tapered tables** (Chess Programming Wiki, "PeSTO's Evaluation Function").
+- [x] Replace material-only eval with **PeSTO's tapered tables** (Chess Programming Wiki, "PeSTO's Evaluation Function").
   Each piece has a middlegame and an endgame value per square.
-- [ ] **Tapered eval:** blend the two by game phase. Phase = knights x1 + bishops x1 + rooks x2 + queens x4, max 24.
+- [x] **Tapered eval:** blend the two by game phase. Phase = knights x1 + bishops x1 + rooks x2 + queens x4, max 24.
   `score = (mg * phase + eg * (24 - phase)) / 24`.
-- [ ] Flip the square for one color. The tables are written with a8 first, while this engine uses a1 = 0. `sq ^ 56`
+- [x] Flip the square for one color. The tables are written with a8 first, while this engine uses a1 = 0. `sq ^ 56`
   mirrors the rank.
-- [ ] Return the score from the side to move's point of view. A sign error here makes the engine play the worst moves.
+- [x] Return the score from the side to move's point of view. A sign error here makes the engine play the worst moves.
 - PeSTO alone puts a basic engine well ahead of material-only. It's also good enough to bootstrap NNUE training later.
 
 ### 5.6 Zobrist hashing and draw detection
 
-- [ ] Add `hash: u64` to `Position`. Update it incrementally in `make_move` by XOR-ing out the old and in the new, for
+- [x] Add `hash: u64` to `Position`. Update it incrementally in `make_move` by XOR-ing out the old and in the new, for
   pieces, side to move, castling rights and the en passant file. Verify against `hash_position` in debug builds.
-- [ ] **Repetition detection:** keep a `Vec<u64>` of hashes for the game moves (from `position ... moves`) plus the current
+- [x] **Repetition detection:** keep a `Vec<u64>` of hashes for the game moves (from `position ... moves`) plus the current
   search path. A position repeating within the search is scored as a draw (0). Only look back as far as the halfmove
   clock allows, stepping 2 plies at a time.
-- [ ] **50-move rule:** `halfmove >= 100` means a draw.
-- [ ] **Insufficient material:** K vs K, KN vs K, KB vs K are draws.
+- [x] **50-move rule:** `halfmove >= 100` means a draw.
+- [x] **Insufficient material:** K vs K, KN vs K, KB vs K are draws.
 - Without repetition detection the engine throws away won positions and walks into draws it could avoid.
 
 ### 5.7 Transposition table
@@ -265,14 +266,14 @@ winning a queen it's about to lose (the **horizon effect**).
 - [ ] Entry: key (or its upper bits), best move, score, depth, bound (Exact, Lower, Upper), age. Pack it into 16 bytes or less.
 - [ ] **Indexing:** for any table size, `((key as u128 * len as u128) >> 64) as usize` gives a uniform index, no power of
   two needed.
-- [ ] **TT move first** in move ordering. This is most of the TT's value.
+- [x] **TT move first** in move ordering. This is most of the TT's value.
 - [ ] **TT cutoffs** in non-PV nodes, when `entry.depth >= depth` and the bound allows it: Exact; Lower with
   `score >= beta`; Upper with `score <= alpha`.
-- [ ] **Mate scores:** store `score + ply` for mating scores and `score - ply` for mated scores, and reverse when reading.
+- [x] **Mate scores:** store `score + ply` for mating scores and `score - ply` for mated scores, and reverse when reading.
   Otherwise mate distances come out wrong and the engine can shuffle forever instead of mating.
 - [ ] **Replacement:** replace if the key differs, the new depth is at least the old depth minus a small margin, the new
   bound is Exact, or the old entry is from a previous search (age).
-- [ ] Before playing a TT move, check that it's pseudo-legal in the current position. Index collisions happen.
+- [x] Before playing a TT move, check that it's pseudo-legal in the current position. Index collisions happen.
 
 ---
 
@@ -311,10 +312,10 @@ Idea: if you can skip your turn and still beat beta, your position is so good th
 
 - [ ] Conditions: not a PV node, not in check, `depth >= 3`, static eval >= beta, side to move has non-pawn material
   (to avoid zugzwang), previous move wasn't a null move.
-- [ ] With copy-make a null move is easy: copy the position, flip the side, clear the en passant square, update the hash.
-- [ ] Search `-negamax(null_pos, depth - 1 - R, -beta, -beta + 1)`. Start with `R = 3 + depth / 3`; later add
+- [x] With copy-make a null move is easy: copy the position, flip the side, clear the en passant square, update the hash.
+- [x] Search `-negamax(null_pos, depth - 1 - R, -beta, -beta + 1)`. Start with `R = 3 + depth / 3`; later add
   `min((eval - beta) / 200, 3)`.
-- [ ] If the score is >= beta, return it, but not an unproven mate score: return `beta` instead.
+- [x] If the score is >= beta, return it, but not an unproven mate score: return `beta` instead.
 
 ### 6.4 Late move reductions (LMR)
 
@@ -621,4 +622,5 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 
 | Date | Change | Bounds | TC | Result | Elo +- | Games | Bench |
 |---|---|---|---|---|---|---|---|
-| | | | | | | | |
+| 12/26 | Transposition table, Zobrist, draw detection | fixed 200 games | 4+0.04 | Better | +191 (+150 to +237) | 200 | |
+| 12/26 | Killer moves and null move (tested together) | fixed 200 games | 4+0.04 | Better | +160 (+115 to +210) | 200 | 3822691 |

@@ -16,10 +16,10 @@ For what comes after Dec 31 (and the order to add strength features), see [ROADM
 - [x] **12/28** Zobrist hashing + transposition table (`zobrist.rs`, `tt.rs`)
 - [x] **12/29** Killer moves, null-move pruning, match testing (`python/run_match.sh`)
 - [x] **12/30** Polish
-- [ ] **12/31** Wrap-up
+- [x] **12/31** Wrap-up
 
 ## Tools
 
 - `cargo run -- perft 4` : perft divide from the start position
 - `python python/perft_check.py --stockfish /path/to/stockfish --depth 4 [--fen "..."]` : diff against Stockfish
-- `python/run_match.sh` : match between two engine binaries (cutechess-cli if installed, else `python/match.py`)
+- `python/run_match.sh` : match between two engine binaries (fastchess SPRT if built, else `python/match.py`)
