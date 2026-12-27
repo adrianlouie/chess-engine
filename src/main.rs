@@ -13,6 +13,7 @@
 mod attacks;
 mod bench;
 mod bitboard;
+mod book;
 mod eval;
 mod movegen;
 mod perft;

@@ -44,6 +44,16 @@ Build the engine, then open [Cute Chess](https://github.com/cutechess/cutechess)
 
 Choose Game > New, set one side to Human and the other to CPU with `chess-engine`.
 
+## Opening book
+
+In games on a clock the engine plays known openings instantly (UCI option `OwnBook`, on by default; match scripts turn
+it off). The lines are the [Lichess openings list](https://github.com/lichess-org/chess-openings) (CC0) in
+`data/openings/`. `python/build_book.py` drops rare sidelines and moves the engine judges bad, and writes `src/book.txt`:
+
+```bash
+cargo build --release && python3 python/build_book.py && cargo build --release
+```
+
 ## Tests
 
 ```bash
@@ -88,3 +98,4 @@ in `python/openings.epd`. Without fastchess it falls back to `python/match.py` (
 | `zobrist.rs` | Zobrist hashing |
 | `tt.rs` | Transposition table |
 | `bench.rs` | Fixed-position benchmark |
+| `book.rs` | Opening book |

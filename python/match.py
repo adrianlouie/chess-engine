@@ -40,6 +40,9 @@ def play(white_path, black_path, opening, base, inc):
     try:
         for path in (white_path, black_path):
             engines.append(chess.engine.SimpleEngine.popen_uci(path))
+            # The book would hide differences in search, which is what we test.
+            if "OwnBook" in engines[-1].options:
+                engines[-1].configure({"OwnBook": False})
         clocks = [base, base]  # White, Black
         while True:
             outcome = board.outcome(claim_draw=True)

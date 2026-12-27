@@ -20,7 +20,7 @@ fi
 exec "$FASTCHESS" \
   -engine cmd="$NEW" name=new \
   -engine cmd="$OLD" name=old \
-  -each tc=8+0.08 proto=uci \
+  -each tc=8+0.08 proto=uci option.OwnBook=false \
   -openings file="$HERE/openings.epd" format=epd order=random \
   -rounds 20000 -games 2 -repeat \
   -concurrency 8 \

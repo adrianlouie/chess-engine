@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::book;
 use crate::movegen::{move_to_uci, parse_uci_move};
 use crate::position::{Position, START_FEN};
 use crate::search::{search, Limits, SearchResult, MATE, MATE_BOUND};
@@ -33,6 +34,7 @@ struct Engine {
     /// The running search is `go infinite` and only ends on `stop`.
     infinite: bool,
     move_overhead_ms: u64,
+    own_book: bool,
 }
 
 impl Engine {
@@ -56,6 +58,15 @@ impl Engine {
         let (limits, infinite) =
             parse_go_command(line, self.pos.side_to_move, self.move_overhead_ms);
         self.infinite = infinite;
+        // Only when playing on a clock: `go depth` and `go infinite` are
+        // requests to analyze, which should really search.
+        if self.own_book && !infinite && limits.hard_time.is_some() {
+            if let Some(mv) = book::pick(&self.pos, book::random_seed()) {
+                println!("info string book move");
+                println!("bestmove {}", move_to_uci(&mv));
+                return;
+            }
+        }
         let pos = self.pos;
         let history = self.history.clone();
         let tt = Arc::clone(&self.tt);
@@ -77,7 +88,7 @@ impl Engine {
 }
 
 impl Engine {
-    /// Handle "setoption name <name> value <number>".
+    /// Handle "setoption name <name> value <value>".
     fn set_option(&mut self, line: &str) {
         let Some((name, value)) = line
             .split_once("name ")
@@ -85,8 +96,13 @@ impl Engine {
         else {
             return;
         };
-        let Ok(value) = value.trim().parse::<u64>() else { return };
-        match name.trim().to_ascii_lowercase().as_str() {
+        let (name, value) = (name.trim().to_ascii_lowercase(), value.trim());
+        if name == "ownbook" {
+            self.own_book = value.eq_ignore_ascii_case("true");
+            return;
+        }
+        let Ok(value) = value.parse::<u64>() else { return };
+        match name.as_str() {
             "hash" => {
                 self.stop_search();
                 let mb = (value as usize).clamp(1, MAX_HASH_MB);
@@ -108,6 +124,7 @@ pub fn uci_loop() {
         worker: None,
         infinite: false,
         move_overhead_ms: MOVE_OVERHEAD_MS,
+        own_book: true,
     };
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -118,6 +135,7 @@ pub fn uci_loop() {
                 println!(
                     "option name Move Overhead type spin default {MOVE_OVERHEAD_MS} min 0 max 5000"
                 );
+                println!("option name OwnBook type check default true");
                 println!("uciok");
             }
             Some("setoption") => engine.set_option(&line),
