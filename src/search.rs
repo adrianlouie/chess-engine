@@ -136,8 +136,13 @@ pub fn search(
 impl Searcher<'_> {
     /// Count a node and check the limits.
     fn visit(&mut self) {
+        // After an abort, the re-searches of a reduced move can still get here on
+        // the way out. They do no work, so don't count them.
+        if self.aborted {
+            return;
+        }
         self.nodes += 1;
-        if !self.can_abort || self.aborted {
+        if !self.can_abort {
             return;
         }
         if self.limits.nodes.is_some_and(|n| self.nodes >= n) {
