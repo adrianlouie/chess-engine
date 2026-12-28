@@ -10,3 +10,6 @@ __pycache__/
 bin/
 match.pgn
 config.json
+
+# Self-play positions for python/tune_eval.py
+data/tuning/

@@ -632,4 +632,8 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/27 | Late move pruning | SPRT 0/10, H0 accepted | 8+0.08 | Reverted | -195 (+-43) | 206 | 529471 |
 | 12/27 | Passed pawn bonus | SPRT 0/10, stopped by hand at LLR -2.77 | 8+0.08 | Left out | -15 (+-14) | 1422 | 681775 |
 | 12/27 | Stop starting new depths past 60% of the soft time | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +52 (+-20) | 502 | 678396 |
+| 12/27 | Texel-tuned piece-square tables, fit to game results only (32,000 self-play games) | SPRT 0/10, H0 accepted | 8+0.08 | Reverted: two halves of the data gave different numbers, so mostly noise | -92 (+-32) | 328 | 712936 |
+| 12/27 | Texel-tuned piece-square tables, fit to 30% game result and 70% search score | SPRT 0/10, stopped by hand at LLR -1.75 | 8+0.08 | Reverted: no measurable gain | -6 (+-13) | 1640 | 718950 |
 | 12/28 | Opening book checked by Stockfish instead of our engine, both sides using their book | SPRT 0/10, stopped by hand at LLR 0.54 | 8+0.08 | Keep: not proven, but Stockfish prefers its moves | +8 (+-15) | 1258 | 678396 |
+| 12/28 | Keep the best move of a search cut off by the clock (first match with 500 openings) | SPRT 0/10, stopped by hand at LLR 0.20 | 8+0.08 | Left out: no clear gain, retry after NNUE. 16 games lost on time while the Mac slept, split 8-8 | +5 (+-14) | 1158 | 678396 |
+| 12/28 | Check extensions (one ply, up to twice the normal depth) | 1,000 fixed games plus 770 from an SPRT 0/10 run spoiled by sleep (time losses left out) | 8+0.08 | Left out: no gain, finds mates at a lower depth but searches far more positions | -4 (+-12) | 1770 | 749217 |

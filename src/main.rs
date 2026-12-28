@@ -3,6 +3,7 @@
 //! Usage:
 //!   chess-engine perft <depth> [fen]   run perft divide (default FEN: start position)
 //!   chess-engine bench [depth]         search fixed positions, print nodes and speed
+//!   chess-engine datagen <games> <seed>  self-play positions for tuning
 //!   chess-engine                       start the UCI loop on stdin/stdout
 //!
 //! Conventions (see README.md):
@@ -14,7 +15,9 @@ mod attacks;
 mod bench;
 mod bitboard;
 mod book;
+mod datagen;
 mod eval;
+mod eval_params;
 mod movegen;
 mod perft;
 mod position;
@@ -54,6 +57,14 @@ fn main() {
     } else if args.len() >= 2 && args[1] == "bench" {
         let depth = args.get(2).and_then(|d| d.parse().ok());
         bench::bench(depth.unwrap_or(bench::DEFAULT_DEPTH));
+    } else if args.len() >= 4 && args[1] == "datagen" {
+        match (args[2].parse(), args[3].parse()) {
+            (Ok(games), Ok(seed)) => datagen::datagen(games, seed),
+            _ => {
+                eprintln!("usage: chess-engine datagen <games> <seed>");
+                std::process::exit(2);
+            }
+        }
     } else {
         uci::uci_loop();
     }

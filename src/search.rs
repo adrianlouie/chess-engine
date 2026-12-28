@@ -391,7 +391,7 @@ fn has_pieces(pos: &Position) -> bool {
 }
 
 /// Neither side can ever mate: bare kings, or one knight or bishop extra.
-fn insufficient_material(pos: &Position) -> bool {
+pub fn insufficient_material(pos: &Position) -> bool {
     let kings = pos.by_piece[Piece::King as usize];
     let minors = pos.by_piece[Piece::Knight as usize] | pos.by_piece[Piece::Bishop as usize];
     let rest = pos.occupied() & !kings;

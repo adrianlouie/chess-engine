@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::book;
+use crate::eval::evaluate;
 use crate::movegen::{move_to_uci, parse_uci_move};
 use crate::position::{Position, START_FEN};
 use crate::search::{search, Limits, SearchResult, MATE, MATE_BOUND};
@@ -158,8 +159,8 @@ pub fn uci_loop() {
             }
             Some("go") => engine.go(&line),
             Some("stop") => engine.stop_search(),
-            // Not part of UCI: show the current position, for debugging.
-            Some("d") => eprintln!("{}", engine.pos.to_fen()),
+            // Not part of UCI: show the position and its static evaluation.
+            Some("d") => eprintln!("{} eval {}", engine.pos.to_fen(), evaluate(&engine.pos)),
             Some("quit") => {
                 engine.stop_search();
                 return;
