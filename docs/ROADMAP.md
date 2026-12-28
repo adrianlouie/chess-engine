@@ -630,3 +630,5 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/26 | Reverse futility pruning | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +49 (+-21) | 656 | 678396 |
 | 12/27 | Rating check against Stockfish 19, `UCI_Elo` 2200, book off | fixed 400 games | 8+0.08 | About 2240 | +37 (+-33) vs SF 2200; no time forfeits | 400 | 678396 |
 | 12/27 | Late move pruning | SPRT 0/10, H0 accepted | 8+0.08 | Reverted | -195 (+-43) | 206 | 529471 |
+| 12/27 | Passed pawn bonus | SPRT 0/10, stopped by hand at LLR -2.77 | 8+0.08 | Left out | -15 (+-14) | 1422 | 681775 |
+| 12/27 | Stop starting new depths past 60% of the soft time | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +52 (+-20) | 502 | 678396 |

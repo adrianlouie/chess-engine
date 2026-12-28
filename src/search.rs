@@ -118,7 +118,11 @@ pub fn search(
         };
         on_depth(&result);
         s.can_abort = true;
-        let out_of_time = limits.soft_time.is_some_and(|t| s.start.elapsed() >= t);
+        // Each depth takes longer than all the ones before it, so one started
+        // late runs far past the target. Past 60% of it, don't start another.
+        let out_of_time = limits
+            .soft_time
+            .is_some_and(|t| s.start.elapsed() >= t.mul_f64(0.6));
         // No legal moves: deeper searches can't change anything.
         if out_of_time || result.best_move.is_none() || stop.load(Ordering::Relaxed) {
             break;
