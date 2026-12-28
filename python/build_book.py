@@ -2,16 +2,20 @@
 """Build src/book.txt, the engine's opening book, from data/openings/*.tsv.
 
 Usage:
-    cargo build --release && python3 python/build_book.py
+    python3 python/build_book.py
+
+Needs Stockfish (`brew install stockfish`, or set STOCKFISH to its path).
 
 A move's weight is the number of named lines that play it, so main lines are
-chosen most often. Two kinds of move are left out: rare sidelines, and moves the
-engine's own search thinks lose too much.
+chosen most often. Two kinds of move are left out: rare sidelines, and moves
+Stockfish thinks lose too much. (Our own engine used to be the judge, but it
+misses things like trapped pieces and weak kings.)
 
 Each output line is: <fen, 4 fields> ; <move>:<weight> ...
 """
 import csv
 import io
+import os
 import queue
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -22,9 +26,9 @@ import chess.engine
 import chess.pgn
 
 ROOT = Path(__file__).resolve().parent.parent
-ENGINE = ROOT / "target" / "release" / "chess-engine"
-DEPTH = 6
-MAX_LOSS = 90  # centipawns a book move may give up, according to the engine
+STOCKFISH = os.environ.get("STOCKFISH", "stockfish")
+NODES = 200_000  # per position; a node limit makes runs repeatable
+MAX_LOSS = 40  # centipawns a book move may give up, according to Stockfish
 MIN_SHARE = 0.05  # of the most popular move's weight
 WORKERS = 8
 
@@ -52,7 +56,7 @@ def evaluate(positions):
     """Score every position from its side to move, using several engines at once."""
     engines = queue.Queue()
     for _ in range(WORKERS):
-        engines.put(chess.engine.SimpleEngine.popen_uci(str(ENGINE)))
+        engines.put(chess.engine.SimpleEngine.popen_uci(STOCKFISH))
 
     def score(epd):
         engine = engines.get()
@@ -60,7 +64,7 @@ def evaluate(positions):
             board = chess.Board()
             board.set_epd(epd)
             # A new `game` object clears the engine's memory, so runs repeat.
-            info = engine.analyse(board, chess.engine.Limit(depth=DEPTH), game=object())
+            info = engine.analyse(board, chess.engine.Limit(nodes=NODES), game=object())
             return epd, info["score"].relative.score(mate_score=100_000)
         finally:
             engines.put(engine)

@@ -49,10 +49,10 @@ Choose Game > New, set one side to Human and the other to CPU with `chess-engine
 
 In games on a clock the engine plays known openings instantly (UCI option `OwnBook`, on by default; match scripts turn
 it off). The lines are the [Lichess openings list](https://github.com/lichess-org/chess-openings) (CC0) in
-`data/openings/`. `python/build_book.py` drops rare sidelines and moves the engine judges bad, and writes `src/book.txt`:
+`data/openings/`. `python/build_book.py` drops rare sidelines and moves Stockfish judges bad, and writes `src/book.txt`:
 
 ```bash
-cargo build --release && python3 python/build_book.py && cargo build --release
+python3 python/build_book.py && cargo build --release   # needs Stockfish, about 11 minutes
 ```
 
 ## Tests

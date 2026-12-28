@@ -632,3 +632,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/27 | Late move pruning | SPRT 0/10, H0 accepted | 8+0.08 | Reverted | -195 (+-43) | 206 | 529471 |
 | 12/27 | Passed pawn bonus | SPRT 0/10, stopped by hand at LLR -2.77 | 8+0.08 | Left out | -15 (+-14) | 1422 | 681775 |
 | 12/27 | Stop starting new depths past 60% of the soft time | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +52 (+-20) | 502 | 678396 |
+| 12/28 | Opening book checked by Stockfish instead of our engine, both sides using their book | SPRT 0/10, stopped by hand at LLR 0.54 | 8+0.08 | Keep: not proven, but Stockfish prefers its moves | +8 (+-15) | 1258 | 678396 |
