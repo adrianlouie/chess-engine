@@ -69,6 +69,13 @@ type AttackFn = fn(Square, Bitboard) -> Bitboard;
 /// king does not start on / pass through / land on an attacked square),
 /// en passant, and all four promotion choices.
 pub fn generate_pseudo_legal(pos: &Position) -> Vec<Move> {
+    generate::<false>(pos)
+}
+
+/// The shared generator. `CAPTURES_ONLY` is a compile-time switch: the compiler
+/// builds two separate versions of this function, so testing it costs nothing.
+/// When true, only captures and promotions to a queen are generated.
+fn generate<const CAPTURES_ONLY: bool>(pos: &Position) -> Vec<Move> {
     let mut moves = Vec::with_capacity(64);
     let us = pos.side_to_move;
     let them = us.opposite();
@@ -88,7 +95,11 @@ pub fn generate_pseudo_legal(pos: &Position) -> Vec<Move> {
 
         // Pushes. A pawn can never be on the last rank, so from + push is on the board.
         let one = (from as i8 + push) as Square;
-        if occ & square_bb(one) == 0 {
+        if CAPTURES_ONLY {
+            if rank_of(one) == promo_rank && occ & square_bb(one) == 0 {
+                moves.push(Move { from, to: one, promotion: Some(Piece::Queen), flags: 0 });
+            }
+        } else if occ & square_bb(one) == 0 {
             push_pawn_move(&mut moves, from, one, 0, promo_rank);
             if rank_of(from) == start_rank {
                 let two = (one as i8 + push) as Square;
@@ -116,6 +127,7 @@ pub fn generate_pseudo_legal(pos: &Position) -> Vec<Move> {
 
     // ---- Knights, bishops, rooks, queens ----
     // Each piece attacks a set of squares; we may move to any that don't hold our own piece.
+    let allowed = if CAPTURES_ONLY { enemy } else { !own };
     let pieces: [(Piece, AttackFn); 4] = [
         (Piece::Knight, |sq, _| knight_attacks(sq)),
         (Piece::Bishop, bishop_attacks),
@@ -126,13 +138,16 @@ pub fn generate_pseudo_legal(pos: &Position) -> Vec<Move> {
         let mut bb = pos.pieces(us, piece);
         while bb != 0 {
             let from = pop_lsb(&mut bb);
-            push_targets(&mut moves, from, attacks_of(from, occ) & !own, enemy);
+            push_targets(&mut moves, from, attacks_of(from, occ) & allowed, enemy);
         }
     }
 
     // ---- King ----
     let king_sq = pos.king_square(us);
-    push_targets(&mut moves, king_sq, king_attacks(king_sq) & !own, enemy);
+    push_targets(&mut moves, king_sq, king_attacks(king_sq) & allowed, enemy);
+    if CAPTURES_ONLY {
+        return moves;
+    }
 
     // ---- Castling ----
     // Rank offsets: `base` is a1 for White, a8 for Black, so base + 4 is the king's home
@@ -184,13 +199,25 @@ fn push_targets(moves: &mut Vec<Move>, from: Square, mut targets: Bitboard, enem
 /// Gotcha: en passant can expose a discovered check along the rank, so do not
 /// special-case it away; the make-and-test filter handles it correctly.
 pub fn generate_legal(pos: &Position) -> Vec<Move> {
-    let us = pos.side_to_move;
     let mut moves = generate_pseudo_legal(pos);
+    remove_illegal(pos, &mut moves);
+    moves
+}
+
+/// Only the legal captures and queen promotions, for quiescence search.
+pub fn generate_legal_captures(pos: &Position) -> Vec<Move> {
+    let mut moves = generate::<true>(pos);
+    remove_illegal(pos, &mut moves);
+    moves
+}
+
+/// Drop the moves that leave the mover's own king attacked.
+fn remove_illegal(pos: &Position, moves: &mut Vec<Move>) {
+    let us = pos.side_to_move;
     moves.retain(|mv| {
         let next = pos.make_move(mv);
         !next.is_square_attacked(next.king_square(us), us.opposite())
     });
-    moves
 }
 
 /// Format a move as UCI text, e.g. "e2e4" or "a7a8q" (promotion piece lowercase).
@@ -379,6 +406,29 @@ mod tests {
     fn blocked_pawn_has_no_pushes() {
         let m = uci_set("4k3/8/8/8/4n3/4P3/8/4K3 w - - 0 1");
         assert!(!m.iter().any(|s| s.starts_with("e3e")));
+    }
+
+    /// Must give the same moves in the same order as filtering the full list.
+    #[test]
+    fn captures_match_filtered_legal_moves() {
+        let check = |pos: &Position| {
+            let mut expected = generate_legal(pos);
+            expected.retain(|m| m.is_capture() || m.promotion == Some(Piece::Queen));
+            assert_eq!(generate_legal_captures(pos), expected, "mismatch for {}", pos.to_fen());
+        };
+        let data = include_str!("../tests/data/pseudo_legal.txt");
+        for line in data.lines().filter(|l| !l.trim().is_empty()) {
+            let pos = Position::from_fen(line.split_once(" ; ").unwrap().0).unwrap();
+            check(&pos);
+            // Also every position two moves on, for en passant, checks and promotions.
+            for mv in generate_legal(&pos) {
+                let next = pos.make_move(&mv);
+                check(&next);
+                for reply in generate_legal(&next) {
+                    check(&next.make_move(&reply));
+                }
+            }
+        }
     }
 
     /// Compare against python-chess, which generated tests/data/pseudo_legal.txt

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::eval::{evaluate, piece_value};
-use crate::movegen::{generate_legal, Move};
+use crate::movegen::{generate_legal, generate_legal_captures, Move};
 use crate::position::Position;
 use crate::tt::{score_from_tt, score_to_tt, Bound, TTEntry, TranspositionTable};
 use crate::types::Piece;
@@ -354,21 +354,20 @@ impl Searcher<'_> {
         }
 
         let in_check = pos.in_check();
-        let mut moves = generate_legal(pos);
         let mut best = -INFINITY;
-        if in_check {
-            // No standing still while in check: every escape must be searched.
-            if moves.is_empty() {
-                return -MATE + ply as i32;
-            }
-        } else {
-            // "Stand pat": we are not forced to capture anything.
+        if !in_check {
+            // "Stand pat": we are not forced to capture anything. Checked before
+            // generating moves, because it often ends the search right here.
             best = evaluate(pos);
             if best >= beta {
                 return best;
             }
             alpha = alpha.max(best);
-            moves.retain(|m| m.is_capture() || m.promotion == Some(Piece::Queen));
+        }
+        let mut moves = if in_check { generate_legal(pos) } else { generate_legal_captures(pos) };
+        // No standing still while in check: every escape must be searched.
+        if in_check && moves.is_empty() {
+            return -MATE + ply as i32;
         }
         order_moves(pos, &mut moves, None, [None; 2]);
 
@@ -407,8 +406,11 @@ pub fn insufficient_material(pos: &Position) -> bool {
 /// Order: `first` (from the transposition table), then captures (biggest victim
 /// by smallest attacker) and promotions, then killers, then everything else.
 fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers: [Option<Move>; 2]) {
-    moves.sort_by_cached_key(|mv| {
-        let score = if Some(*mv) == first {
+    if moves.len() < 2 {
+        return;
+    }
+    let score_of = |mv: &Move| {
+        if Some(*mv) == first {
             1_000_000
         } else if mv.is_capture() || mv.promotion.is_some() {
             let attacker = pos.piece_at(mv.from).map_or(0, |(_, p)| piece_value(p));
@@ -429,9 +431,24 @@ fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers:
             80_000
         } else {
             0
-        };
-        std::cmp::Reverse(score)
-    });
+        }
+    };
+    // Insertion sort: slide each move left past every move with a lower score.
+    // Lists are short, and equal scores keep their order. (Rust's own
+    // `sort_by_cached_key` asks for memory on every call, which is slower.)
+    let mut scores = [0; 256]; // no position has more than 218 legal moves
+    for i in 0..moves.len() {
+        let mv = moves[i];
+        let score = score_of(&mv);
+        let mut j = i;
+        while j > 0 && scores[j - 1] < score {
+            moves[j] = moves[j - 1];
+            scores[j] = scores[j - 1];
+            j -= 1;
+        }
+        moves[j] = mv;
+        scores[j] = score;
+    }
 }
 
 #[cfg(test)]
