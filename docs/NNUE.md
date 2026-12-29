@@ -69,3 +69,18 @@ Round 3 notes:
   0.01022, on all three rounds 0.01002. The last one is in use.
 - The table's loss is slightly worse than round 2's, yet the network is much stronger. That column uses round 1 games,
   whose scores came from PeSTO, so it no longer says which network is better. Compare on the newest data instead.
+- Against Stockfish 19 limited to `UCI_Elo` 2850: -89 (+-38) over 200 games, so about 2760. Round 2 was about 2700.
+  Gains against our own older networks look bigger than they are.
+
+## Known weaknesses after round 3
+
+- **Drawn endgames look won.** In 52 of the 200 games against Stockfish 2850 the network scored itself +4 or more and
+  didn't win. At its most confident moment, full-strength Stockfish called 32 about equal and 14 really winning.
+  Example: bishop and one pawn against a bare king, +9.6 for us, drawn.
+- **Simple wins aren't finished.** In a sample of 2,800 kept training games, 204 more were dropped by the 50-move rule,
+  some as easy as king and queen against king. 170 were real wins, 34 were real draws the network never got to see.
+
+Next, one change per test:
+1. When the opponent has only a king, add a bonus for driving it to the edge and bringing our king closer. The training
+   data gets better too.
+2. Separate output weights depending on how many pieces are left, trained on round 4 data.
