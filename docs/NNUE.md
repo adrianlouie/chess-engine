@@ -81,6 +81,8 @@ Round 3 notes:
   some as easy as king and queen against king. 170 were real wins, 34 were real draws the network never got to see.
 
 Next, one change per test:
-1. When the opponent has only a king, add a bonus for driving it to the edge and bringing our king closer. The training
-   data gets better too.
+1. Done: against a lone king without pawns, `lone_king_score` in `src/eval.rs` replaces the network. A bonus on top was
+   not enough, because with king and queen against king the network's score changes by hundreds of centipawns depending
+   on where the queen stands. At 2,000 to 6,000 nodes per move, wins from 440 simple endings went from 301 to 432.
+   Bishop and knight still fails sometimes (33 of 40): that mate needs a corner of the bishop's color.
 2. Separate output weights depending on how many pieces are left, trained on round 4 data.

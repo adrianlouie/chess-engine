@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use crate::eval::piece_value;
+use crate::eval::{lone_king_score, piece_value};
 use crate::movegen::{generate_legal, generate_legal_captures, Move};
 use crate::nnue::AccumulatorStack;
 use crate::position::Position;
@@ -161,6 +161,11 @@ impl Searcher<'_> {
         }
     }
 
+    /// Score `pos` without searching: the network, except against a lone king.
+    fn evaluate(&mut self, ply: usize, pos: &Position) -> i32 {
+        lone_king_score(pos).unwrap_or_else(|| self.nnue.evaluate(ply, pos))
+    }
+
     /// Alpha-beta: `alpha` is the score we can already force, `beta` the score
     /// the opponent can already hold us to. Once a move reaches `beta` the
     /// opponent would never allow this position, so we stop looking.
@@ -205,7 +210,7 @@ impl Searcher<'_> {
         // A "PV node" has a real window: we want its exact score, so be careful.
         let pv_node = beta - alpha > 1;
         // The evaluation before searching anything. Meaningless while in check.
-        let static_eval = if in_check { -INFINITY } else { self.nnue.evaluate(ply, pos) };
+        let static_eval = if in_check { -INFINITY } else { self.evaluate(ply, pos) };
 
         // Reverse futility pruning: near the end of a line, a position far above
         // beta is very unlikely to drop below it, so don't search it. The margin
@@ -356,7 +361,7 @@ impl Searcher<'_> {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
-            return self.nnue.evaluate(ply, pos);
+            return self.evaluate(ply, pos);
         }
 
         let in_check = pos.in_check();
@@ -364,7 +369,7 @@ impl Searcher<'_> {
         if !in_check {
             // "Stand pat": we are not forced to capture anything. Checked before
             // generating moves, because it often ends the search right here.
-            best = self.nnue.evaluate(ply, pos);
+            best = self.evaluate(ply, pos);
             if best >= beta {
                 return best;
             }
