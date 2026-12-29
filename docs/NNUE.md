@@ -47,6 +47,7 @@ g1" and adds those for "knight on f3". It is the running-score trick again, with
 | PeSTO | | 0.01307 | 5.3M nps | | |
 | 1 | 12.1M positions by the PeSTO engine | 0.01008 | 4.2M nps | beat PeSTO, 928 games | +39 (+-20) |
 | 2 | round 1 data + 23.8M positions by the round 1 engine | 0.00949 | 4.3M nps | beat round 1, 172 games | +343 (+-66) |
+| 3 | round 1 and 2 data + 25.4M positions by the round 2 engine | 0.00972 | 4.4M nps | beat round 2, 232 games | +175 (+-41) |
 
 Losses are from `python/check_nnue.py` on the same held-out games.
 
@@ -62,3 +63,9 @@ Round 2 notes:
 - The gain was suspiciously large, so two more matches of 200 games: +319 (+-70) against the PeSTO engine
   (`bin/engine-speed`), and +3 (+-40) against Stockfish 19 limited to `UCI_Elo` 2700.
 - Why it is so much better than round 1 is not known. More data and better data changed at the same time.
+
+Round 3 notes:
+- On held-out games of the round 3 data: round 1 network 0.01439, round 2 network 0.01098, trained on the new data only
+  0.01022, on all three rounds 0.01002. The last one is in use.
+- The table's loss is slightly worse than round 2's, yet the network is much stronger. That column uses round 1 games,
+  whose scores came from PeSTO, so it no longer says which network is better. Compare on the newest data instead.

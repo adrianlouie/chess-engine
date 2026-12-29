@@ -641,3 +641,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/28 | NNUE round 1: 768 -> 256x2 -> 1, trained on 12.1M self-play positions (30% result, 70% search score). 4.2M instead of 5.3M nodes per second | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +39 (+-20) | 928 | 531055 |
 | 12/28 | NNUE round 2: same network, trained on 35.9M positions, 23.8M of them played by the round 1 engine | SPRT 0/10, H1 accepted | 8+0.08 | Keep. Also +319 (+-70) against the PeSTO engine, 200 games | +343 (+-66) | 172 | 439633 |
 | 12/28 | Rating check against Stockfish 19, `UCI_Elo` 2700, book off | fixed 200 games | 8+0.08 | About 2700 | +3 (+-40) vs SF 2700; no time forfeits | 200 | 439633 |
+| 12/28 | NNUE round 3: same network, trained on 61.3M positions, 25.4M of them played by the round 2 engine | SPRT 0/10, H1 accepted | 8+0.08 | Keep | +175 (+-41) | 232 | 417919 |
