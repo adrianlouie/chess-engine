@@ -6,7 +6,7 @@
 Input lines are `fen;score;result;game`, score and result from White's view.
 The network is described in docs/NNUE.md. The output file holds little-endian
 i16 numbers: feature weights [768][HIDDEN], feature biases [HIDDEN], output
-weights [2 * HIDDEN], output bias. src/nnue.rs reads exactly this.
+weights [BUCKETS][2 * HIDDEN], output biases [BUCKETS]. src/nnue.rs reads exactly this.
 """
 import argparse
 import time
@@ -15,6 +15,7 @@ import numpy as np
 import torch
 
 HIDDEN = 256
+BUCKETS = 8  # sets of output weights, chosen by how many pieces are left
 SCALE = 400  # centipawns per unit of network output
 QA, QB = 255, 64  # what the weights are multiplied by before rounding
 MAX_OUT_WEIGHT = 127 / QB  # so that activation * weight fits in an i16
@@ -87,13 +88,14 @@ class Net(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.features = torch.nn.Linear(768, HIDDEN)
-        self.output = torch.nn.Linear(2 * HIDDEN, 1)
+        self.output = torch.nn.Linear(2 * HIDDEN, BUCKETS)
         torch.nn.init.uniform_(self.features.weight, -0.1, 0.1)
         torch.nn.init.zeros_(self.features.bias)
 
     def forward(self, us, them):
         both = torch.cat([self.features(us), self.features(them)], 1)
-        return self.output(both.clamp(0, 1) ** 2).squeeze(1)
+        bucket = (us.sum(1, keepdim=True).long() - 2) // 4  # one input per piece
+        return self.output(both.clamp(0, 1) ** 2).gather(1, bucket).squeeze(1)
 
 
 def save(net, path):

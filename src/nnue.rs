@@ -3,6 +3,7 @@
 //! 768 inputs (color x piece x square) -> 256 numbers from White's side and 256
 //! from Black's (the "accumulator") -> one score. A move changes at most four
 //! inputs, so the accumulator is updated instead of computed from scratch.
+//! The last step has 8 sets of weights, chosen by how many pieces are left.
 //! `python/train_nnue.py` makes the network file.
 
 use std::sync::LazyLock;
@@ -15,6 +16,8 @@ use crate::types::{Color, Piece, Square};
 
 const INPUTS: usize = 768;
 const HIDDEN: usize = 256;
+/// Sets of output weights: 2-5 pieces use the first, 30-32 the last.
+const BUCKETS: usize = 8;
 /// Weights are stored as whole numbers: the real value times QA (first layer)
 /// or QB (output layer).
 const QA: i32 = 255;
@@ -25,25 +28,25 @@ const SCALE: i32 = 400;
 struct Network {
     features: [[i16; HIDDEN]; INPUTS],
     feature_bias: [i16; HIDDEN],
-    /// First the side to move's half, then the opponent's.
-    output: [[i16; HIDDEN]; 2],
-    output_bias: i16,
+    /// Per bucket: first the side to move's half, then the opponent's.
+    output: [[[i16; HIDDEN]; 2]; BUCKETS],
+    output_bias: [i16; BUCKETS],
 }
 
 /// The network file is built into the program and unpacked on first use.
 static NETWORK: LazyLock<Box<Network>> = LazyLock::new(|| {
     let bytes = include_bytes!("net.nnue");
-    assert_eq!(bytes.len(), 2 * (INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN + 1), "wrong network size");
+    assert_eq!(bytes.len(), 2 * (INPUTS * HIDDEN + HIDDEN + BUCKETS * (2 * HIDDEN + 1)), "wrong network size");
     let mut numbers = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
     let mut net = Box::new(Network {
         features: [[0; HIDDEN]; INPUTS],
         feature_bias: [0; HIDDEN],
-        output: [[0; HIDDEN]; 2],
-        output_bias: 0,
+        output: [[[0; HIDDEN]; 2]; BUCKETS],
+        output_bias: [0; BUCKETS],
     });
     let Network { features, feature_bias, output, output_bias } = &mut *net;
-    let rows = features.iter_mut().chain([feature_bias]).chain(output.iter_mut());
-    for (weight, number) in rows.flatten().chain([output_bias]).zip(&mut numbers) {
+    let rows = features.iter_mut().chain([feature_bias]).chain(output.iter_mut().flatten());
+    for (weight, number) in rows.flatten().chain(output_bias).zip(&mut numbers) {
         *weight = number;
     }
     net
@@ -80,24 +83,31 @@ fn refresh(pos: &Position) -> Accumulator {
     acc
 }
 
-/// The second half of the network: from accumulator to centipawns for `us`.
-fn output(acc: &Accumulator, us: Color) -> i32 {
+/// Which set of output weights to use for `pos`.
+fn bucket(pos: &Position) -> usize {
+    (pos.occupied().count_ones() as usize - 2) / 4
+}
+
+/// The second half of the network: from accumulator to centipawns for the side to
+/// move in `pos`.
+fn output(acc: &Accumulator, pos: &Position) -> i32 {
+    let (us, bucket) = (pos.side_to_move, bucket(pos));
     let mut sum = 0;
-    for (side, weights) in [us, us.opposite()].into_iter().zip(&NETWORK.output) {
+    for (side, weights) in [us, us.opposite()].into_iter().zip(&NETWORK.output[bucket]) {
         for (&a, &w) in acc[side as usize].iter().zip(weights) {
             let a = a.clamp(0, QA as i16);
             // a * w fits in an i16 because the trainer keeps w within +-127.
             sum += (a * w) as i32 * a as i32;
         }
     }
-    let score = (sum / QA + NETWORK.output_bias as i32) * SCALE / (QA * QB);
+    let score = (sum / QA + NETWORK.output_bias[bucket] as i32) * SCALE / (QA * QB);
     // Leave the scores beyond this to real mates.
     score.clamp(-MATE_BOUND + 1, MATE_BOUND - 1)
 }
 
 /// Evaluate one position from scratch, from the side to move's view.
 pub fn evaluate(pos: &Position) -> i32 {
-    output(&refresh(pos), pos.side_to_move)
+    output(&refresh(pos), pos)
 }
 
 /// The accumulator of one position on the search path.
@@ -166,7 +176,7 @@ impl AccumulatorStack {
             let (before, after) = self.entries.split_at_mut(i);
             update(&before[i - 1].acc, &mut after[0]);
         }
-        output(&self.entries[ply].acc, pos.side_to_move)
+        output(&self.entries[ply].acc, pos)
     }
 }
 
@@ -250,9 +260,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn bucket_depends_on_pieces_left() {
+        let bucket_of = |fen| bucket(&Position::from_fen(fen).unwrap());
+        assert_eq!(bucket_of("4k3/8/8/8/8/8/8/4K3 w - - 0 1"), 0); // 2 pieces
+        assert_eq!(bucket_of("4k3/8/8/8/8/8/PPP5/4K3 w - - 0 1"), 0); // 5
+        assert_eq!(bucket_of("4k3/8/8/8/8/8/PPPP4/4K3 w - - 0 1"), 1); // 6
+        assert_eq!(bucket(&Position::startpos()), BUCKETS - 1); // 32
+    }
+
     /// Larger output weights would overflow in `output`.
     #[test]
     fn output_weights_are_small() {
-        assert!(NETWORK.output.iter().flatten().all(|w| w.abs() <= 127));
+        assert!(NETWORK.output.iter().flatten().flatten().all(|w| w.abs() <= 127));
     }
 }

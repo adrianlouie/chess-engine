@@ -6,11 +6,12 @@ see that a queen *near* a bare king is worth more. A network can learn such comb
 
 ## The network
 
-`768 -> 256 (for each side) -> 1`
+`768 -> 256 (for each side) -> 1`, with 8 sets of output weights
 
 - **768 inputs**: 2 colors x 6 pieces x 64 squares. An input is 1 if that piece stands there, otherwise 0.
 - **256 numbers per side** (the *accumulator*): the board seen from White's side and from Black's side.
 - **Output**: the side to move's 256 first, then the opponent's 256, combined into one score.
+- **8 output sets**: the number of pieces left picks one, `(pieces - 2) / 4`. 2-5 pieces use the first, 30-32 the last.
 - **Activation**: SCReLU, `clamp(x, 0, 1)^2`.
 - **Whole numbers in the engine**: weights are multiplied by 255 (first layer) and 64 (output) and rounded.
   Score = output x 400 centipawns.
@@ -49,6 +50,7 @@ g1" and adds those for "knight on f3". It is the running-score trick again, with
 | 2 | round 1 data + 23.8M positions by the round 1 engine | 0.00949 | 4.3M nps | beat round 1, 172 games | +343 (+-66) |
 | 3 | round 1 and 2 data + 25.4M positions by the round 2 engine | 0.00972 | 4.4M nps | beat round 2, 232 games | +175 (+-41) |
 | 4 | round 1 to 3 data + 25.8M positions by the round 3 engine with the lone-king formula | 0.01005 | 4.2M nps | beat round 3, 624 games | +52 (+-22) |
+| 4, 8 output sets | same as round 4 | 0.00993 | 4.2M nps | ahead of round 4, 980 games, stopped by hand | +26 (+-16) |
 
 Losses are from `python/check_nnue.py` on the same held-out games.
 
@@ -79,6 +81,13 @@ Round 4 notes:
 - The opponent in the match was round 3 with the lone-king formula. Speed is the same for both.
 - Winning king, bishop and pawn against king now takes a median of 54 moves instead of 11 (39 of 40 still won).
 
+8 output sets (same data as round 4, so only the design changed):
+- Held-out loss on round 4 games: 0.01046 instead of 0.01049. Slightly better or equal everywhere except with 30-32
+  pieces (0.0167 instead of 0.0163), the set with the fewest positions.
+- Match against the round 4 network with one set: +26 (+-16) over 980 games. Same speed.
+- The gain is larger than the small change in loss suggests. Why is not known.
+- Not checked yet: whether drawn endgames still look won.
+
 ## Known weaknesses after round 3
 
 - **Drawn endgames look won.** In 52 of the 200 games against Stockfish 2850 the network scored itself +4 or more and
@@ -92,4 +101,4 @@ Next, one change per test:
    not enough, because with king and queen against king the network's score changes by hundreds of centipawns depending
    on where the queen stands. At 2,000 to 6,000 nodes per move, wins from 440 simple endings went from 301 to 432.
    Bishop and knight still fails sometimes (33 of 40): that mate needs a corner of the bishop's color.
-2. Separate output weights depending on how many pieces are left, trained on round 4 data.
+2. Done: separate output weights depending on how many pieces are left, trained on round 4 data (see above).

@@ -18,13 +18,14 @@ import train_nnue as T
 
 def network_scores(path, boards, white):
     numbers, h = np.fromfile(path, "<i2").astype(np.int64), T.HIDDEN
-    features, bias, out, out_bias = np.split(numbers, [768 * h, 769 * h, 771 * h])
+    features, bias, out, out_bias = np.split(numbers, [768 * h, 769 * h, (769 + 2 * T.BUCKETS) * h])
     bits = np.unpackbits(boards, axis=1, bitorder="little").reshape(-1, 2, 6, 8, 8)
     flipped, w = bits[:, ::-1, :, ::-1], white.reshape(-1, 1, 1, 1, 1)
     views = np.where(w, bits, flipped), np.where(w, flipped, bits)
     hidden = [v.reshape(-1, 768).astype(np.int64) @ features.reshape(768, h) + bias for v in views]
-    total = np.clip(np.concatenate(hidden, 1), 0, T.QA) ** 2 @ out
-    return (total / T.QA + out_bias) * T.SCALE / (T.QA * T.QB)
+    bucket = (bits.reshape(-1, 768).sum(1, dtype=np.int64) - 2) // 4
+    total = (np.clip(np.concatenate(hidden, 1), 0, T.QA) ** 2 * out.reshape(T.BUCKETS, -1)[bucket]).sum(1)
+    return (total / T.QA + out_bias[bucket]) * T.SCALE / (T.QA * T.QB)
 
 
 def main():
