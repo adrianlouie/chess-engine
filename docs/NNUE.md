@@ -48,6 +48,7 @@ g1" and adds those for "knight on f3". It is the running-score trick again, with
 | 1 | 12.1M positions by the PeSTO engine | 0.01008 | 4.2M nps | beat PeSTO, 928 games | +39 (+-20) |
 | 2 | round 1 data + 23.8M positions by the round 1 engine | 0.00949 | 4.3M nps | beat round 1, 172 games | +343 (+-66) |
 | 3 | round 1 and 2 data + 25.4M positions by the round 2 engine | 0.00972 | 4.4M nps | beat round 2, 232 games | +175 (+-41) |
+| 4 | round 1 to 3 data + 25.8M positions by the round 3 engine with the lone-king formula | 0.01005 | 4.2M nps | beat round 3, 624 games | +52 (+-22) |
 
 Losses are from `python/check_nnue.py` on the same held-out games.
 
@@ -71,6 +72,12 @@ Round 3 notes:
   whose scores came from PeSTO, so it no longer says which network is better. Compare on the newest data instead.
 - Against Stockfish 19 limited to `UCI_Elo` 2850: -89 (+-38) over 200 games, so about 2760. Round 2 was about 2700.
   Gains against our own older networks look bigger than they are.
+
+Round 4 notes:
+- On held-out games of the round 4 data: round 3 network 0.01116, round 4 network 0.01049. On round 3's held-out games:
+  0.01002 and 0.00979. (The table's loss got worse again. It uses round 1 games, see the round 3 notes.)
+- The opponent in the match was round 3 with the lone-king formula. Speed is the same for both.
+- Winning king, bishop and pawn against king now takes a median of 54 moves instead of 11 (39 of 40 still won).
 
 ## Known weaknesses after round 3
 
