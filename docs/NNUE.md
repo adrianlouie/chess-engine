@@ -86,7 +86,10 @@ Round 4 notes:
   pieces (0.0167 instead of 0.0163), the set with the fewest positions.
 - Match against the round 4 network with one set: +26 (+-16) over 980 games. Same speed.
 - The gain is larger than the small change in loss suggests. Why is not known.
-- Not checked yet: whether drawn endgames still look won.
+- Against Stockfish 19 limited to `UCI_Elo` 2850: -22 (+-28) over 400 games, so about 2830. Round 3 was about 2760.
+- Drawn endgames still look won. In 72 of those 400 games (18%) the network scored itself +4 or more in a position that
+  full-strength Stockfish called about equal, against 32 of 200 (16%) for round 3. The worst ones are two knights
+  against a lone king (up to +15) and bishop and rook pawn with a bishop that can't cover the promotion corner (+11).
 
 ## Known weaknesses after round 3
 
