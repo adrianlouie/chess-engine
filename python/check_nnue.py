@@ -53,7 +53,7 @@ def main():
     for name, s in (("PeSTO", pesto), ("network", ours)):
         print(f"{name:8} loss {((expected(s) - target) ** 2).mean():.6f}  "
               f"against results only {((expected(s) - result) ** 2).mean():.6f}")
-    sys.exit(worst > 2)
+    sys.exit(int(worst > 2))
 
 
 if __name__ == "__main__":

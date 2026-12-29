@@ -487,9 +487,10 @@ mod tests {
 
     #[test]
     fn finds_mate_in_two() {
-        // Two rooks "ladder" the king: 3 plies. Searched a bit deeper than that,
-        // because pruning can hide a quiet first move at low depths.
-        let r = run("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 5);
+        // Two rooks "ladder" the king: 3 plies. Searched deeper than that:
+        // late move reductions and reverse futility pruning hide the quiet first
+        // move at low depths. How long depends on the network (depth 5 or 7 so far).
+        let r = run("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 8);
         assert_eq!(r.score, MATE - 3);
         assert_eq!(r.pv.len(), 3);
     }
