@@ -26,7 +26,8 @@ cargo build --release
 To play against it, add `target/release/chess-engine` as a UCI engine in a chess GUI.
 
 It searches with iterative deepening, alpha-beta, quiescence, a transposition table, killer moves, null-move
-pruning, reverse futility pruning and late move reductions, and evaluates with tapered PeSTO piece-square tables.
+pruning, reverse futility pruning and late move reductions, and evaluates with a small neural network
+trained on its own games (see [docs/NNUE.md](docs/NNUE.md)).
 UCI options: `Hash` (MB) and `Move Overhead` (ms).
 
 ```bash
@@ -94,7 +95,9 @@ in `python/openings.epd`. Without fastchess it falls back to `python/match.py` (
 | `movegen.rs` | Move struct, pseudo-legal and legal generation |
 | `perft.rs` | Perft and perft divide |
 | `uci.rs` | UCI protocol loop |
-| `eval.rs` | Static evaluation |
+| `nnue.rs`, `net.nnue` | Evaluation by neural network, and the network itself |
+| `eval.rs`, `eval_params.rs` | The old PeSTO evaluation, for comparison and tuning |
+| `datagen.rs` | Self-play games for training |
 | `search.rs` | Negamax / alpha-beta search |
 | `zobrist.rs` | Zobrist hashing |
 | `tt.rs` | Transposition table |

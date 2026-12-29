@@ -11,7 +11,6 @@
 
 use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
 use crate::bitboard::{lsb, square_bb, Bitboard};
-use crate::eval::{piece_score, PieceScore};
 use crate::movegen::Move;
 use crate::types::{
     make_square, piece_from_char, piece_to_char, rank_of, square_from_str, square_to_string,
@@ -45,8 +44,6 @@ pub struct Position {
     pub fullmove: u32,
     /// Zobrist key, kept up to date by `make_move` (see zobrist.rs).
     pub hash: u64,
-    /// Sum of all pieces' evaluation scores, kept up to date by `make_move`.
-    pub score: PieceScore,
 }
 
 /// Castling rights cleared when a move starts or ends on `sq`.
@@ -75,18 +72,16 @@ impl Position {
             halfmove: 0,
             fullmove: 1,
             hash: 0,
-            score: PieceScore::ZERO,
         }
     }
 
-    /// Put a piece on an EMPTY square, keeping all views in sync.
+    /// Put a piece on an EMPTY square, keeping bitboards and mailbox in sync.
     fn put_piece(&mut self, sq: Square, color: Color, piece: Piece) {
         let bit = square_bb(sq);
         self.by_color[color as usize] |= bit;
         self.by_piece[piece as usize] |= bit;
         self.board[sq as usize] = Some((color, piece));
         self.hash ^= piece_key(color, piece, sq);
-        self.score.add(piece_score(color, piece, sq));
     }
 
     /// The standard starting position.
@@ -397,7 +392,6 @@ impl Position {
         self.by_piece[piece as usize] &= !bit;
         self.board[sq as usize] = None;
         self.hash ^= piece_key(color, piece, sq);
-        self.score.subtract(piece_score(color, piece, sq));
     }
 }
 

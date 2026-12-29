@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use crate::eval::{evaluate, piece_value};
+use crate::eval::piece_value;
 use crate::movegen::{generate_legal, generate_legal_captures, Move};
+use crate::nnue::AccumulatorStack;
 use crate::position::Position;
 use crate::tt::{score_from_tt, score_to_tt, Bound, TTEntry, TranspositionTable};
 use crate::types::Piece;
@@ -68,6 +69,8 @@ struct Searcher<'a> {
     aborted: bool,
     /// pv[ply] is the best line found from that ply.
     pv: Vec<Vec<Move>>,
+    /// The evaluation network's running numbers for each ply.
+    nnue: AccumulatorStack,
 }
 
 /// Iterative deepening: search depth 1, 2, 3... until a limit is hit, and
@@ -92,6 +95,7 @@ pub fn search(
         can_abort: false,
         aborted: false,
         pv: vec![Vec::new(); MAX_PLY + 1],
+        nnue: AccumulatorStack::new(pos),
     };
     let mut result = SearchResult {
         best_move: None,
@@ -201,7 +205,7 @@ impl Searcher<'_> {
         // A "PV node" has a real window: we want its exact score, so be careful.
         let pv_node = beta - alpha > 1;
         // The evaluation before searching anything. Meaningless while in check.
-        let static_eval = if in_check { -INFINITY } else { evaluate(pos) };
+        let static_eval = if in_check { -INFINITY } else { self.nnue.evaluate(ply, pos) };
 
         // Reverse futility pruning: near the end of a line, a position far above
         // beta is very unlikely to drop below it, so don't search it. The margin
@@ -228,6 +232,7 @@ impl Searcher<'_> {
         {
             let reduction = 3 + depth / 3;
             let next = pos.make_null_move();
+            self.nnue.push_null(ply);
             let next_depth = depth.saturating_sub(1 + reduction);
             self.history.push(pos.hash);
             // A one-point window: we only ask "is it at least beta?".
@@ -268,6 +273,7 @@ impl Searcher<'_> {
 
             self.history.push(pos.hash);
             let next = pos.make_move(&mv);
+            self.nnue.push_move(ply, pos, &mv);
             let score = if reduction == 0 {
                 -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true)
             } else {
@@ -350,7 +356,7 @@ impl Searcher<'_> {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
-            return evaluate(pos);
+            return self.nnue.evaluate(ply, pos);
         }
 
         let in_check = pos.in_check();
@@ -358,7 +364,7 @@ impl Searcher<'_> {
         if !in_check {
             // "Stand pat": we are not forced to capture anything. Checked before
             // generating moves, because it often ends the search right here.
-            best = evaluate(pos);
+            best = self.nnue.evaluate(ply, pos);
             if best >= beta {
                 return best;
             }
@@ -372,6 +378,7 @@ impl Searcher<'_> {
         order_moves(pos, &mut moves, None, [None; 2]);
 
         for mv in moves {
+            self.nnue.push_move(ply, pos, &mv);
             let score = -self.quiescence(&pos.make_move(&mv), ply + 1, -beta, -alpha);
             if self.aborted {
                 return 0;
@@ -480,8 +487,9 @@ mod tests {
 
     #[test]
     fn finds_mate_in_two() {
-        // Two rooks "ladder" the king: 3 plies.
-        let r = run("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 4);
+        // Two rooks "ladder" the king: 3 plies. Searched a bit deeper than that,
+        // because pruning can hide a quiet first move at low depths.
+        let r = run("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", 5);
         assert_eq!(r.score, MATE - 3);
         assert_eq!(r.pv.len(), 3);
     }

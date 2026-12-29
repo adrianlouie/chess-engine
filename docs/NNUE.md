@@ -1,0 +1,56 @@
+# NNUE plan
+
+Goal: replace the PeSTO evaluation with a small neural network trained only on this engine's own games.
+Why: evaluation is the main weakness, king danger above all. PeSTO scores each piece on its own, so it can't
+see that a queen *near* a bare king is worth more. A network can learn such combinations.
+
+## The network
+
+`768 -> 256 (for each side) -> 1`
+
+- **768 inputs**: 2 colors x 6 pieces x 64 squares. An input is 1 if that piece stands there, otherwise 0.
+- **256 numbers per side** (the *accumulator*): the board seen from White's side and from Black's side.
+- **Output**: the side to move's 256 first, then the opponent's 256, combined into one score.
+- **Activation**: SCReLU, `clamp(x, 0, 1)^2`.
+- **Whole numbers in the engine**: weights are multiplied by 255 (first layer) and 64 (output) and rounded.
+  Score = output x 400 centipawns.
+
+Example of why it is fast: after Ng1-f3 only two inputs change. The engine subtracts the 256 numbers for "knight on
+g1" and adds those for "knight on f3". It is the running-score trick again, with 256 totals instead of one.
+
+## Steps
+
+1. **Data generator** (`src/datagen.rs`)
+   - Start from real named openings, not random moves. The 500 test openings are left out.
+   - About 4000 nodes per move. The number varies at random, so games from one opening differ.
+   - Drop a whole game when a side was clearly winning but the 50-move rule made it a draw.
+2. **Data**: 10 million positions or more. Runs at low priority so the Lichess bot keeps its speed.
+3. **Trainer** (`python/train_nnue.py`, PyTorch on the Mac's GPU)
+   - Target: 70% search score, 30% game result.
+   - Keep 5% of the *games* aside. Check: the network must predict them better than PeSTO does.
+4. **Engine** (`src/nnue.rs`)
+   - The network is built into the program. Accumulators are kept per ply and only updated when needed.
+   - Tests: updated accumulator = one computed from scratch; engine score = trainer score.
+5. **Match**: SPRT 0/10 against `bin/engine-speed`. Commit only after Adrian has seen the result.
+6. **Repeat**: the new engine makes better data, which trains the next network. Do this if step 5 passes.
+
+## If it fails
+
+- Worse than PeSTO on the held-out games: a trainer or data bug, or too little data. Don't run a match.
+- Better there but loses the match: check speed first (a drop below about 2M nodes per second is suspicious), then
+  whether engine and trainer scores agree.
+
+## Results
+
+| Round | Data | Held-out loss | Speed | Match | Elo +- |
+|---|---|---|---|---|---|
+| PeSTO | | 0.01307 | 5.3M nps | | |
+| 1 | 12.1M positions by the PeSTO engine | 0.01008 | 4.2M nps | beat PeSTO, 928 games | +39 (+-20) |
+
+Losses are from `python/check_nnue.py` on the same held-out games.
+
+Round 1 notes:
+- The trainer's loss was 0.0083 on its own data and 0.0102 on held-out games, and the held-out loss stopped improving
+  early. The network partly memorizes, so round 2 gets more data.
+- Both engines sometimes fail to win from +4 or more (23 games for the network, 21 for PeSTO), mostly through the
+  50-move rule.
