@@ -500,7 +500,8 @@ small neural net. It's fast enough for alpha-beta search because the first layer
   architecture above with matching inference code.
 - [ ] **Alternative:** a small PyTorch trainer in `python/` using Apple Silicon's MPS backend. Slower and more work, but it
   runs locally and you'd understand every line.
-- [ ] Training target: a blend of the sigmoid of the search score and the game result (WDL), for example 75/25.
+- [x] Training target: a blend of the sigmoid of the search score and the game result (WDL). In use: 90% Stockfish
+  score, 10% result, which beat 70/30 (12/30 in the test log).
 
 ### 10.4 Inference in the engine
 
@@ -521,7 +522,7 @@ small neural net. It's fast enough for alpha-beta search because the first layer
   - The shared TT must be safe across threads: store each entry as `AtomicU64` pairs with relaxed ordering, and check
     integrity with the XOR trick (store `key ^ data`).
   - Each thread gets its own history, killers and search stack.
-- [ ] **Advanced time management:**
+- [ ] **Advanced time management:** (Adrian asked to come back to this)
   - Scale the soft limit by the fraction of nodes spent on the best root move (more nodes on it means more confidence,
     stop earlier).
   - Stop earlier when the best move has been stable for several iterations.
@@ -618,6 +619,9 @@ The current stubs are shaped for learning, not for a strong engine. Expect these
 
 ## 16. Test log
 
+**Plan from 12/30**, one change per test: 1. retune the pruning margins for the new network (reverse futility done, 80 stays), 2. time management,
+3. a rating check against Stockfish, 4. king buckets, 5. a 512 network, 6. Lazy SMP. Details in [NNUE.md](NNUE.md).
+
 Record every SPRT test here, including failures. Failed ideas are worth remembering so you don't retry them blindly.
 
 | Date | Change | Bounds | TC | Result | Elo +- | Games | Bench |
@@ -651,3 +655,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/30 | NNUE trained on Stockfish 19's scores (1,000 nodes) of the same 87M positions; target still 70% score, 30% result | SPRT 0/10 | 8+0.08 | Keep: passed, LLR 2.98 | +88 (+-28) | 376 | 341047 |
 | 12/30 | Same, but the target is 90% score, 10% result; against the 70/30 network | SPRT 0/10 | 8+0.08 | Keep: passed, LLR 2.97 | +35 (+-17) | 858 | 367987 |
 | 12/30 | Same, but the target is 100% score, no results; against the 90/10 network | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.17 | 8+0.08 | Left out: no clear gain, 90/10 stays | +5 (+-14) | 978 | 334937 |
+| 12/30 | Reverse futility margin 40, 60, 100 and 120 instead of 80 per depth, for the new network's scale | fixed 1,200 games each (60: 2,400) | 15,000 nodes per move | 80 stays: 60, 80 and 100 are about equal, 40 and 120 look worse. No real match played | 40: -13 (+-15), 60: +3 (+-11), 100: -1 (+-14), 120: -15 (+-14) | 6000 | 367987 (80) |

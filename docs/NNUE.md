@@ -28,7 +28,7 @@ g1" and adds those for "knight on f3". It is the running-score trick again, with
    - Drop a whole game when a side was clearly winning but the 50-move rule made it a draw.
 2. **Data**: 10 million positions or more. Runs at low priority so the Lichess bot keeps its speed.
 3. **Trainer** (`python/train_nnue.py`, PyTorch on the Mac's GPU)
-   - Target: 70% search score, 30% game result.
+   - Target: 70% search score, 30% game result. Since 12/30 90% Stockfish score, 10% result (see the results).
    - Keep 5% of the *games* aside. Check: the network must predict them better than PeSTO does.
 4. **Engine** (`src/nnue.rs`)
    - The network is built into the program. Accumulators are kept per ply and only updated when needed.
@@ -89,6 +89,11 @@ Round 4 notes:
 - Held-out loss on round 4 games: 0.01046 instead of 0.01049. Slightly better or equal everywhere except with 30-32
   pieces (0.0167 instead of 0.0163), the set with the fewest positions.
 - Match against the round 4 network with one set: +26 (+-16) over 980 games. Same speed.
+- The gain is larger than the small change in loss suggests. Why is not known.
+- Against Stockfish 19 limited to `UCI_Elo` 2850: -22 (+-28) over 400 games, so about 2830. Round 3 was about 2760.
+- Drawn endgames still look won. In 72 of those 400 games (18%) the network scored itself +4 or more in a position that
+  full-strength Stockfish called about equal, against 32 of 200 (16%) for round 3. The worst ones are two knights
+  against a lone king (up to +15) and bishop and rook pawn with a bishop that can't cover the promotion corner (+11).
 
 Stockfish's scores (same positions and design, so only the scores changed):
 - Stockfish's centipawns are multiplied by 1.3 to fit our scale. Three blends of score and result were trained.
@@ -99,11 +104,17 @@ Stockfish's scores (same positions and design, so only the scores changed):
 - Match, 90/10 against 70/30: +35 (+-17) over 858 games. Move accuracy 95.9 against 96.4 (about 510 moves each), no clear
   difference. 90/10 predicts game results slightly worse than 70/30 but plays better, so that measure is a poor guide.
 - Match, 100/0 against 90/10: +5 (+-14) over 978 games, no verdict. 90/10 is kept.
-- The gain is larger than the small change in loss suggests. Why is not known.
-- Against Stockfish 19 limited to `UCI_Elo` 2850: -22 (+-28) over 400 games, so about 2830. Round 3 was about 2760.
-- Drawn endgames still look won. In 72 of those 400 games (18%) the network scored itself +4 or more in a position that
-  full-strength Stockfish called about equal, against 32 of 200 (16%) for round 3. The worst ones are two knights
-  against a lone king (up to +15) and bishop and rook pawn with a bishop that can't cover the promotion corner (+11).
+- Not measured yet: 90/10 directly against the old network, and its rating against Stockfish.
+- The scales differ. To get the same spread as our old scores, Stockfish's would need x1.90 with 2-9 pieces, x1.30 with
+  10-17, x0.95 with 18-25 and x0.70 with 26-32. One factor (1.3) is used for all, so the new network scores higher in
+  openings and lower in endgames than the old one. The pruning margins in `src/search.rs` were set for the old scale.
+- Exposed kings: error 0.00960 against 0.00575 for other positions. Better than the old network (0.01404), still a weakness.
+
+How it was done (scripts in `data/nnue/scripts/`, not in git; each explains itself at the top):
+- `rescore.py` scores all positions with Stockfish (about 6 hours, can be stopped and resumed), into `data/nnue/sf1000/`.
+- `train_blends.py --factor=1.3 --shares=0.3,0.1,0` trains one network per result share, about 30 minutes each.
+- `heldout.py NET...` compares networks on held-out games. `accuracy.py PGN NAME` measures move accuracy in played games.
+- The network in use is `data/nnue/sf90.nnue`, the engine with it `bin/engine-sf90`.
 
 ## Known weaknesses after round 3
 
@@ -119,3 +130,7 @@ Next, one change per test:
    on where the queen stands. At 2,000 to 6,000 nodes per move, wins from 440 simple endings went from 301 to 432.
    Bishop and knight still fails sometimes (33 of 40): that mate needs a corner of the bishop's color.
 2. Done: separate output weights depending on how many pieces are left, trained on round 4 data (see above).
+3. Done: train on Stockfish's scores instead of our own (see above).
+4. Done: reverse futility margin checked for the new network's scale. 80 per depth stays, 60 to 100 are about equal.
+5. King buckets: first-layer weights chosen by where the king stands, about 4 zones, for exposed kings.
+6. 512 numbers per side instead of 256. Measure the speed with an untrained network first.

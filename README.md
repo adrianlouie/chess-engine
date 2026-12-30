@@ -27,7 +27,7 @@ To play against it, add `target/release/chess-engine` as a UCI engine in a chess
 
 It searches with iterative deepening, alpha-beta, quiescence, a transposition table, killer moves, null-move
 pruning, reverse futility pruning and late move reductions, and evaluates with a small neural network
-trained on its own games (see [docs/NNUE.md](docs/NNUE.md)).
+trained on positions from its own games, scored by Stockfish (see [docs/NNUE.md](docs/NNUE.md)).
 UCI options: `Hash` (MB) and `Move Overhead` (ms).
 
 ```bash
