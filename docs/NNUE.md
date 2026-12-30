@@ -1,6 +1,7 @@
 # NNUE plan
 
-Goal: replace the PeSTO evaluation with a small neural network trained only on this engine's own games.
+Goal: replace the PeSTO evaluation with a small neural network. Rounds 1 to 4 were trained on this engine's own games.
+That is not a rule: Stockfish's scores and outside data are fine if they make the engine stronger.
 Why: evaluation is the main weakness, king danger above all. PeSTO scores each piece on its own, so it can't
 see that a queen *near* a bare king is worth more. A network can learn such combinations.
 
@@ -51,6 +52,9 @@ g1" and adds those for "knight on f3". It is the running-score trick again, with
 | 3 | round 1 and 2 data + 25.4M positions by the round 2 engine | 0.00972 | 4.4M nps | beat round 2, 232 games | +175 (+-41) |
 | 4 | round 1 to 3 data + 25.8M positions by the round 3 engine with the lone-king formula | 0.01005 | 4.2M nps | beat round 3, 624 games | +52 (+-22) |
 | 4, 8 output sets | same as round 4 | 0.00993 | 4.2M nps | ahead of round 4, 980 games, stopped by hand | +26 (+-16) |
+| 4, Stockfish's scores | the same 87M positions, scored by Stockfish 19 at 1,000 nodes | 0.01228 (other targets, not comparable) | 4.3M nps | ahead of 8 output sets, 376 games, passed | +88 (+-28) |
+| 4, Stockfish's scores, 90/10 | same, with 90% score and 10% result as the target | 0.00604 (other targets, not comparable) | same design | ahead of 70/30, 858 games, passed | +35 (+-17) |
+| 4, Stockfish's scores, 100/0 | same, with the score alone as the target | 0.00531 (other targets, not comparable) | same design | even with 90/10, 978 games, no verdict, not used | +5 (+-14) |
 
 Losses are from `python/check_nnue.py` on the same held-out games.
 
@@ -85,6 +89,16 @@ Round 4 notes:
 - Held-out loss on round 4 games: 0.01046 instead of 0.01049. Slightly better or equal everywhere except with 30-32
   pieces (0.0167 instead of 0.0163), the set with the fewest positions.
 - Match against the round 4 network with one set: +26 (+-16) over 980 games. Same speed.
+
+Stockfish's scores (same positions and design, so only the scores changed):
+- Stockfish's centipawns are multiplied by 1.3 to fit our scale. Three blends of score and result were trained.
+- 24,000 held-out round 4 positions against Stockfish at 20,000 nodes, mean squared error at each network's best scale:
+  own scores 0.00886, 70/30 0.00649, 90/10 0.00608, 100/0 0.00602. Against 1.29M game results: 0.0832, 0.0825, 0.0832, 0.0839.
+- Match, 70/30 against 8 output sets: +88 (+-28) over 376 games. Move accuracy in those games (Lichess formula,
+  about 450 moves each) 96.2 against 94.7.
+- Match, 90/10 against 70/30: +35 (+-17) over 858 games. Move accuracy 95.9 against 96.4 (about 510 moves each), no clear
+  difference. 90/10 predicts game results slightly worse than 70/30 but plays better, so that measure is a poor guide.
+- Match, 100/0 against 90/10: +5 (+-14) over 978 games, no verdict. 90/10 is kept.
 - The gain is larger than the small change in loss suggests. Why is not known.
 - Against Stockfish 19 limited to `UCI_Elo` 2850: -22 (+-28) over 400 games, so about 2830. Round 3 was about 2760.
 - Drawn endgames still look won. In 72 of those 400 games (18%) the network scored itself +4 or more in a position that

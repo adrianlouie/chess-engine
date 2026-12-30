@@ -490,8 +490,8 @@ small neural net. It's fast enough for alpha-beta search because the first layer
   best move is a capture or promotion, and mate scores.
 - [ ] Start with tens of millions of positions. Strong nets use billions.
 - [ ] **Iterate:** net N plays the games that train net N+1. Each round usually gains.
-- **Originality:** training on your own engine's games keeps the engine fully yours. Using Stockfish's nets or data is
-  generally considered not original by the engine community and rating lists.
+- **Outside data:** training on Stockfish's scores or other public data is allowed here. The engine isn't meant for
+  tournaments, so strength matters more than originality.
 
 ### 10.3 Training
 
@@ -648,3 +648,6 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/29 | NNUE with 8 sets of output weights, chosen by pieces left. Same data as round 4 | SPRT 0/10, stopped by hand at LLR 2.41 | 8+0.08 | Keep | +26 (+-16) | 980 | 621281 |
 | 12/29 | Rating check of NNUE with 8 output sets against Stockfish 19, `UCI_Elo` 2850, book off | fixed 400 games | 8+0.08 | About 2830 | -22 (+-28) vs SF 2850; no time forfeits. In 102 games it scored itself +4 or more and didn't win; full-strength Stockfish called 72 of those peak positions about equal | 400 | 621281 |
 | 12/29 | Score two drawn endings against a lone king as 0 instead of asking the network: two knights, and bishop with edge pawn when the bishop can't control the promotion corner and the king is on or next to it | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.32 | 8+0.08 | Keep: no measurable gain or loss in games. Of 360 won test positions, 0 instead of 15 were drawn by entering one of these endings. Simple wins still 432 of 440, same speed. Checked all 72,720 bishop positions: always a draw | +5 (+-13) | 1000 | 621281 |
+| 12/30 | NNUE trained on Stockfish 19's scores (1,000 nodes) of the same 87M positions; target still 70% score, 30% result | SPRT 0/10 | 8+0.08 | Keep: passed, LLR 2.98 | +88 (+-28) | 376 | 341047 |
+| 12/30 | Same, but the target is 90% score, 10% result; against the 70/30 network | SPRT 0/10 | 8+0.08 | Keep: passed, LLR 2.97 | +35 (+-17) | 858 | 367987 |
+| 12/30 | Same, but the target is 100% score, no results; against the 90/10 network | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.17 | 8+0.08 | Left out: no clear gain, 90/10 stays | +5 (+-14) | 978 | 334937 |
