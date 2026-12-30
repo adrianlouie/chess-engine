@@ -64,6 +64,8 @@ struct Searcher<'a> {
     killers: [[Option<Move>; 2]; MAX_PLY],
     start: Instant,
     nodes: u64,
+    /// How many of them were spent on the best move at the root, in the current depth.
+    best_move_nodes: u64,
     /// Depth 1 must finish so there is always a move to play.
     can_abort: bool,
     aborted: bool,
@@ -71,6 +73,13 @@ struct Searcher<'a> {
     pv: Vec<Vec<Move>>,
     /// The evaluation network's running numbers for each ply.
     nnue: AccumulatorStack,
+}
+
+/// How much of the normal thinking time to use, from the share of the last depth's
+/// nodes that went into the best move. A large share means no other move came close,
+/// so more thinking rarely changes anything. A small share means it is a close call.
+fn time_factor(share: f64) -> f64 {
+    (2.0 - 1.5 * share).clamp(0.5, 2.0)
 }
 
 /// Iterative deepening: search depth 1, 2, 3... until a limit is hit, and
@@ -92,6 +101,7 @@ pub fn search(
         killers: [[None; 2]; MAX_PLY],
         start: Instant::now(),
         nodes: 0,
+        best_move_nodes: 0,
         can_abort: false,
         aborted: false,
         pv: vec![Vec::new(); MAX_PLY + 1],
@@ -108,6 +118,7 @@ pub fn search(
     let max_depth = limits.depth.unwrap_or(u32::MAX).clamp(1, MAX_PLY as u32 - 1);
 
     for depth in 1..=max_depth {
+        let nodes_before = s.nodes;
         let score = s.negamax(pos, depth, 0, -INFINITY, INFINITY, false);
         if s.aborted {
             break;
@@ -123,10 +134,11 @@ pub fn search(
         on_depth(&result);
         s.can_abort = true;
         // Each depth takes longer than all the ones before it, so one started
-        // late runs far past the target. Past 60% of it, don't start another.
+        // late runs far past the target. Usually past 60% of it, don't start another.
+        let share = s.best_move_nodes as f64 / (s.nodes - nodes_before).max(1) as f64;
         let out_of_time = limits
             .soft_time
-            .is_some_and(|t| s.start.elapsed() >= t.mul_f64(0.6));
+            .is_some_and(|t| s.start.elapsed() >= t.mul_f64(0.6 * time_factor(share)));
         // No legal moves: deeper searches can't change anything.
         if out_of_time || result.best_move.is_none() || stop.load(Ordering::Relaxed) {
             break;
@@ -276,6 +288,7 @@ impl Searcher<'_> {
                 0
             };
 
+            let nodes_before = self.nodes;
             self.history.push(pos.hash);
             let next = pos.make_move(&mv);
             self.nnue.push_move(ply, pos, &mv);
@@ -303,6 +316,9 @@ impl Searcher<'_> {
             if score > alpha {
                 best_move = Some(mv);
                 alpha = score;
+                if ply == 0 {
+                    self.best_move_nodes = self.nodes - nodes_before;
+                }
                 let (line, rest) = self.pv.split_at_mut(ply + 1);
                 line[ply].clear();
                 line[ply].push(mv);
@@ -531,6 +547,13 @@ mod tests {
         let limits = Limits { nodes: Some(5000), ..Limits::default() };
         let r = run_with(&Position::startpos(), &[], limits, false);
         assert_eq!(r.nodes, 5000);
+    }
+
+    #[test]
+    fn close_calls_get_more_time_than_clear_moves() {
+        assert_eq!(time_factor(0.0), 2.0);
+        assert_eq!(time_factor(1.0), 0.5);
+        assert!(time_factor(0.3) > 1.0 && time_factor(0.9) < 1.0);
     }
 
     #[test]
