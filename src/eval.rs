@@ -10,7 +10,7 @@
 //! its square. The two totals are blended by how much material is left.
 //! Table values: PeSTO's Evaluation Function, Chess Programming Wiki.
 
-use crate::bitboard::pop_lsb;
+use crate::bitboard::{lsb, pop_lsb};
 use crate::eval_params::{EG_TABLE, EG_VALUE, MG_TABLE, MG_VALUE};
 use crate::position::Position;
 use crate::types::{file_of, rank_of, Color, Piece};
@@ -48,10 +48,11 @@ pub fn evaluate(pos: &Position) -> i32 {
     ((mg[us] - mg[them]) * phase + (eg[us] - eg[them]) * (MAX_PHASE - phase)) / MAX_PHASE
 }
 
-/// Score for a won ending against a lone king, from the side to move's view, or
-/// None if this isn't one. Used instead of the network, which knows such an ending
-/// is won but not how to make progress: with king and queen against king its score
-/// changes by hundreds of centipawns for no good reason.
+/// Score for an ending against a lone king, from the side to move's view, or None
+/// if the network should judge it. The network has two problems here:
+/// - It knows a simple ending is won but not how to make progress: with king and
+///   queen against king its score changes by hundreds of centipawns for no good reason.
+/// - It thinks some drawn endings are won (see `is_drawn`). Those score 0.
 ///
 /// Mate needs the lone king at the edge and our own king close by, so both count.
 pub fn lone_king_score(pos: &Position) -> Option<i32> {
@@ -69,6 +70,9 @@ pub fn lone_king_score(pos: &Position) -> Option<i32> {
     let count = |piece: Piece| pos.by_piece[piece as usize].count_ones() as i32;
     let (knights, bishops) = (count(Piece::Knight), count(Piece::Bishop));
     let (rooks, queens) = (count(Piece::Rook), count(Piece::Queen));
+    if is_drawn(pos, winner) {
+        return Some(0);
+    }
     let can_mate = queens + rooks > 0 || (bishops > 0 && knights + bishops > 1);
     // With pawns left the network does know the way forward: promote one.
     if !can_mate || count(Piece::Pawn) > 0 {
@@ -86,6 +90,38 @@ pub fn lone_king_score(pos: &Position) -> Option<i32> {
     // Files plus ranks between the kings, at most 14.
     let apart = (file_of(hunter).abs_diff(file_of(prey)) + rank_of(hunter).abs_diff(rank_of(prey))) as i32;
     Some(sign * (WON_ENDING + material + 20 * to_edge + 10 * (14 - apart)))
+}
+
+/// Is this ending against a lone king a draw although `strong` has extra pieces?
+/// - Two knights: they can't force mate.
+/// - Bishop and edge pawn, when the bishop can't control the corner where the pawn
+///   promotes and the lone king is on or next to that corner. It just stays there:
+///   it can always step into the corner, and nothing can check it there.
+///   `data/nnue/scripts/fortress.py` checks every such position.
+fn is_drawn(pos: &Position, strong: Color) -> bool {
+    let pieces = |piece: Piece| pos.pieces(strong, piece);
+    // Both endings have exactly four pieces, the kings included.
+    if pos.occupied().count_ones() != 4 {
+        return false;
+    }
+    if pieces(Piece::Knight).count_ones() == 2 {
+        return true;
+    }
+    let (bishop, pawn) = (pieces(Piece::Bishop), pieces(Piece::Pawn));
+    if bishop == 0 || pawn == 0 {
+        return false;
+    }
+    let file = file_of(lsb(pawn));
+    if file != 0 && file != 7 {
+        return false;
+    }
+    let rank = if strong == Color::White { 7 } else { 0 };
+    let is_dark = |file: u8, rank: u8| (file + rank).is_multiple_of(2);
+    let bishop = lsb(bishop);
+    let king = pos.king_square(strong.opposite());
+    is_dark(file_of(bishop), rank_of(bishop)) != is_dark(file, rank)
+        && file_of(king).abs_diff(file) <= 1
+        && rank_of(king).abs_diff(rank) <= 1
 }
 
 /// Simple material value in centipawns, used for ordering captures.
@@ -159,11 +195,43 @@ mod tests {
         for fen in [
             "4k3/8/8/8/8/8/8/K7 w - - 0 1",      // bare kings
             "4k3/8/8/8/8/8/8/KB6 w - - 0 1",     // can't mate
-            "4k3/8/8/8/8/8/8/KNN5 w - - 0 1",    // can't force mate
             "4k3/8/8/8/8/8/P7/KQ6 w - - 0 1",    // pawns left
             "4k2r/8/8/8/8/8/8/KQ6 w - - 0 1",    // not a lone king
         ] {
             assert_eq!(lone_king(fen), None, "{fen}");
         }
+    }
+
+    #[test]
+    fn drawn_endings_score_zero() {
+        for fen in [
+            "4k3/8/8/8/8/8/8/KNN5 w - - 0 1",   // two knights
+            "4k3/8/8/8/8/8/8/KNN5 b - - 0 1",   // lone king to move
+            "knn5/8/8/8/8/8/8/4K3 w - - 0 1",   // Black has the knights
+            "7k/8/8/6KP/8/8/4B3/8 w - - 0 1",   // h8 is dark, the bishop light
+            "8/6k1/8/6KP/8/8/4B3/8 b - - 0 1",  // next to the corner
+            "1k6/8/8/PK6/8/8/3B4/8 w - - 0 1",  // a8 is light, the bishop dark
+            "8/4b3/8/8/6kp/8/8/7K b - - 0 1",   // h1 is light, the bishop dark
+            "8/3b4/8/8/pk6/8/1K6/8 b - - 0 1",  // a1 is dark, the bishop light
+        ] {
+            assert_eq!(lone_king(fen), Some(0), "{fen}");
+        }
+    }
+
+    #[test]
+    fn similar_won_endings_are_not_called_drawn() {
+        for fen in [
+            "7k/8/8/6KP/8/8/3B4/8 w - - 0 1",   // the bishop controls the corner
+            "8/8/3k4/6KP/8/8/4B3/8 w - - 0 1",  // the king is too far away
+            "7k/8/8/6KP/8/7P/4B3/8 w - - 0 1",  // not proven: two pawns
+            "6k1/8/8/5KP1/8/8/4B3/8 w - - 0 1", // not an edge pawn
+            "7k/8/8/6KP/8/8/4N3/8 w - - 0 1",   // a knight, not a bishop
+            "k7/8/8/6KP/8/8/4B3/8 w - - 0 1",   // the wrong corner
+        ] {
+            assert_eq!(lone_king(fen), None, "{fen}");
+        }
+        // Three knights do win. So does a bishop with a knight.
+        assert_eq!(lone_king("4k3/8/8/8/8/8/8/KNNN4 w - - 0 1"), None);
+        assert!(lone_king("4k3/8/8/8/8/8/8/KBN5 w - - 0 1") > Some(0));
     }
 }
