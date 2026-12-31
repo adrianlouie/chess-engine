@@ -132,5 +132,6 @@ Next, one change per test:
 2. Done: separate output weights depending on how many pieces are left, trained on round 4 data (see above).
 3. Done: train on Stockfish's scores instead of our own (see above).
 4. Done: reverse futility margin checked for the new network's scale. 80 per depth stays, 60 to 100 are about equal.
+   Later 200 was added when a cheaper enemy piece attacks one of ours (about +12).
 5. King buckets: first-layer weights chosen by where the king stands, about 4 zones, for exposed kings.
 6. 512 numbers per side instead of 256. Measure the speed with an untrained network first.

@@ -332,6 +332,7 @@ Idea: with good ordering, moves late in the list are rarely best, so search them
 
 - [x] Not PV, not in check, `depth <= 8`, and `eval - 80 * depth >= beta`: return `eval`. The position is so far above beta
   that a shallow search won't bring it down.
+- [x] When a cheaper enemy piece attacks one of ours, ask for 200 more.
 
 ### 6.6 Extensions and windows
 
@@ -619,7 +620,7 @@ The current stubs are shaped for learning, not for a strong engine. Expect these
 
 ## 16. Test log
 
-**Plan from 12/30**, one change per test: 1. retune the pruning margins for the new network (reverse futility done, 80 stays), 2. time management (first change done),
+**Plan from 12/30**, one change per test: 1. retune the pruning margins for the new network (reverse futility done: 80 stays, plus 200 under threat), 2. time management (first change done),
 3. a rating check against Stockfish (done, about 2940), 4. king buckets (tried, left out), 5. a 512 network, 6. Lazy SMP. Details in [NNUE.md](NNUE.md).
 
 Record every SPRT test here, including failures. Failed ideas are worth remembering so you don't retry them blindly.
@@ -659,3 +660,5 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/30 | Thinking time follows the share of the last depth's nodes spent on the best move: 0.5 times the usual time when all of them were, up to 2 times when few were | SPRT 0/10, stopped at 1,000 games as planned, LLR 1.61 | 8+0.08 | Keep: no verdict, but clearly leaning better. No time losses. In 1,140 positions the move changed later in 48% of those with a share under 20%, and in 9% of those over 97% | +15 (+-13) | 978 | 367987 |
 | 12/30 | Rating check of the 90/10 network with the timing change against Stockfish 19, `UCI_Elo` 2950, book off | fixed 400 games | 8+0.08 | About 2940 | -8 (+-27) vs SF 2950; no time forfeits | 400 | 367987 |
 | 12/30 | King buckets: 4 sets of first-layer weights per side, picked by the zone of its own king (home ranks files a-c, d-f, g-h, or further up); trained like the 90/10 network | SPRT 0/10, stopped at 1,000 games as planned, LLR -2.02 | 8+0.08 | Left out: no verdict, but leaning worse. Held-out error about 2% lower, speed about 3-4% lower | -14 (+-16) | 1000 | 337345 |
+| 12/30 | Careful reverse futility pruning, quick tests: A. off when a cheaper enemy piece attacks one of ours, B. only up to depth 4, 5 or 6, C. only if the enemy's best captures still leave us past the margin | fixed 1,200 games each | 15,000 nodes per move | Left out: none better. C finds some better moves but needs 2.9 times the nodes for the same depth. No real match played | A: -5 (+-14), B: -9 (+-7), -6 (+-6), -2 (+-5), C: -97 (+-16) | 6000 | A: 399728 |
+| 12/30 | Reverse futility pruning asks for 200 more when a cheaper enemy piece attacks one of ours | SPRT 0/10, stopped at 1,000 games as planned, LLR 1.23 | 8+0.08 | Keep: no verdict, but leaning better, same speed. In fast games (15,000 nodes, 3,600 games) +9 (+-8); 50 and 100 instead of 200 gave +3 and +4 (+-14) | +12 (+-13) | 1000 | 369904 |

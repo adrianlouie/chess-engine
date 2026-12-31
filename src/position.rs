@@ -10,7 +10,7 @@
 //!   bit 2 = black kingside (k), bit 3 = black queenside (q). See the CASTLE_* constants.
 
 use crate::attacks::{bishop_attacks, king_attacks, knight_attacks, pawn_attacks, rook_attacks};
-use crate::bitboard::{lsb, square_bb, Bitboard};
+use crate::bitboard::{lsb, pop_lsb, square_bb, Bitboard};
 use crate::movegen::Move;
 use crate::types::{
     make_square, piece_from_char, piece_to_char, rank_of, square_from_str, square_to_string,
@@ -306,6 +306,35 @@ impl Position {
             || rook_attacks(sq, occ) & (self.pieces(by, Piece::Rook) | queens) != 0
     }
 
+    /// Does a cheaper enemy piece attack one of the side to move's pieces?
+    /// (A pawn attacking any piece, a knight or bishop attacking a rook or
+    /// queen, or a rook attacking a queen.)
+    pub fn under_threat(&self) -> bool {
+        let us = self.side_to_move;
+        let them = us.opposite();
+        let occ = self.occupied();
+        let pawns = self.pieces(them, Piece::Pawn);
+        let knights = self.pieces(them, Piece::Knight);
+        let bishops = self.pieces(them, Piece::Bishop);
+        let rooks = self.pieces(them, Piece::Rook);
+
+        let queens = self.pieces(us, Piece::Queen);
+        let majors = queens | self.pieces(us, Piece::Rook);
+        let mut pieces = majors | self.pieces(us, Piece::Knight) | self.pieces(us, Piece::Bishop);
+        while pieces != 0 {
+            let sq = pop_lsb(&mut pieces);
+            let bit = square_bb(sq);
+            if pawn_attacks(us, sq) & pawns != 0
+                || bit & majors != 0
+                    && (knight_attacks(sq) & knights != 0 || bishop_attacks(sq, occ) & bishops != 0)
+                || bit & queens != 0 && rook_attacks(sq, occ) & rooks != 0
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Is the side to move currently in check?
     pub fn in_check(&self) -> bool {
         let us = self.side_to_move;
@@ -548,5 +577,20 @@ mod tests {
         // Mirrored: black to move and in check from a pawn.
         let pawn = Position::from_fen("4k3/3P4/8/8/8/8/8/4K3 b - - 0 1").unwrap();
         assert!(pawn.in_check());
+    }
+
+    #[test]
+    fn threats_come_from_cheaper_pieces() {
+        let threat = |fen: &str| Position::from_fen(fen).unwrap().under_threat();
+        assert!(!threat(START_FEN));
+        // Pawn e5 attacks the knight on f6, but only Black has something to lose.
+        assert!(threat("4k3/8/5n2/4P3/8/8/8/4K3 b - - 0 1"));
+        assert!(!threat("4k3/8/5n2/4P3/8/8/8/4K3 w - - 0 1"));
+        // Bishop b2 attacks the rook on d4, unless a pawn on c3 is in the way.
+        assert!(threat("4k3/8/8/8/3r4/8/1B6/4K3 b - - 0 1"));
+        assert!(!threat("4k3/8/8/8/3r4/2p5/1B6/4K3 b - - 0 1"));
+        // A rook attacking a queen counts, a queen attacking a rook doesn't.
+        assert!(threat("3qk3/8/8/8/8/8/8/3RK3 b - - 0 1"));
+        assert!(!threat("3rk3/8/8/8/8/8/8/3QK3 b - - 0 1"));
     }
 }

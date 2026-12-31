@@ -19,6 +19,9 @@ pub const MATE: i32 = 31000;
 pub const MATE_BOUND: i32 = MATE - 1000;
 pub const MAX_PLY: usize = 128;
 
+/// Extra margin for reverse futility pruning when one of our pieces is under threat.
+const THREAT_MARGIN: i32 = 200;
+
 /// How many plies to take off a late move, indexed by [depth][move number]
 /// (both capped at 63). Deeper searches and later moves are reduced more.
 static REDUCTIONS: LazyLock<[[u32; 64]; 64]> = LazyLock::new(|| {
@@ -226,12 +229,14 @@ impl Searcher<'_> {
 
         // Reverse futility pruning: near the end of a line, a position far above
         // beta is very unlikely to drop below it, so don't search it. The margin
-        // we ask for grows with the depth still left.
+        // we ask for grows with the depth still left. It is bigger when a cheaper
+        // enemy piece attacks one of ours, because then we may be about to lose it.
         if !pv_node
             && !in_check
             && depth <= 8
             && beta.abs() < MATE_BOUND
             && static_eval - 80 * depth as i32 >= beta
+            && (static_eval - 80 * depth as i32 - THREAT_MARGIN >= beta || !pos.under_threat())
         {
             return static_eval;
         }
