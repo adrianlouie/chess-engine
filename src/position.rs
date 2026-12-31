@@ -306,6 +306,20 @@ impl Position {
             || rook_attacks(sq, occ) & (self.pieces(by, Piece::Rook) | queens) != 0
     }
 
+    /// All pieces of both colors that attack `sq` when `occ` are the occupied squares.
+    /// Leaving a piece out of `occ` shows what stands behind it.
+    pub fn attackers_to(&self, sq: Square, occ: Bitboard) -> Bitboard {
+        let of = |piece: Piece| self.by_piece[piece as usize];
+        let queens = of(Piece::Queen);
+
+        pawn_attacks(Color::Black, sq) & self.pieces(Color::White, Piece::Pawn)
+            | pawn_attacks(Color::White, sq) & self.pieces(Color::Black, Piece::Pawn)
+            | knight_attacks(sq) & of(Piece::Knight)
+            | king_attacks(sq) & of(Piece::King)
+            | bishop_attacks(sq, occ) & (of(Piece::Bishop) | queens)
+            | rook_attacks(sq, occ) & (of(Piece::Rook) | queens)
+    }
+
     /// Does a cheaper enemy piece attack one of the side to move's pieces?
     /// (A pawn attacking any piece, a knight or bishop attacking a rook or
     /// queen, or a rook attacking a queen.)
@@ -339,6 +353,13 @@ impl Position {
     pub fn in_check(&self) -> bool {
         let us = self.side_to_move;
         self.is_square_attacked(self.king_square(us), us.opposite())
+    }
+
+    /// Did the side that just moved leave its own king attacked? Then that move
+    /// was illegal.
+    pub fn mover_in_check(&self) -> bool {
+        let mover = self.side_to_move.opposite();
+        self.is_square_attacked(self.king_square(mover), self.side_to_move)
     }
 
     /// Return the position after playing `mv` (copy-make, no unmake).

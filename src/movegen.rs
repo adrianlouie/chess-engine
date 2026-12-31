@@ -200,24 +200,14 @@ fn push_targets(moves: &mut Vec<Move>, from: Square, mut targets: Bitboard, enem
 /// special-case it away; the make-and-test filter handles it correctly.
 pub fn generate_legal(pos: &Position) -> Vec<Move> {
     let mut moves = generate_pseudo_legal(pos);
-    remove_illegal(pos, &mut moves);
+    moves.retain(|mv| !pos.make_move(mv).mover_in_check());
     moves
 }
 
-/// Only the legal captures and queen promotions, for quiescence search.
-pub fn generate_legal_captures(pos: &Position) -> Vec<Move> {
-    let mut moves = generate::<true>(pos);
-    remove_illegal(pos, &mut moves);
-    moves
-}
-
-/// Drop the moves that leave the mover's own king attacked.
-fn remove_illegal(pos: &Position, moves: &mut Vec<Move>) {
-    let us = pos.side_to_move;
-    moves.retain(|mv| {
-        let next = pos.make_move(mv);
-        !next.is_square_attacked(next.king_square(us), us.opposite())
-    });
+/// Only the captures and queen promotions, for quiescence search. Like
+/// `generate_pseudo_legal`, they may leave the own king in check.
+pub fn generate_pseudo_legal_captures(pos: &Position) -> Vec<Move> {
+    generate::<true>(pos)
 }
 
 /// Format a move as UCI text, e.g. "e2e4" or "a7a8q" (promotion piece lowercase).
@@ -414,7 +404,9 @@ mod tests {
         let check = |pos: &Position| {
             let mut expected = generate_legal(pos);
             expected.retain(|m| m.is_capture() || m.promotion == Some(Piece::Queen));
-            assert_eq!(generate_legal_captures(pos), expected, "mismatch for {}", pos.to_fen());
+            let mut captures = generate_pseudo_legal_captures(pos);
+            captures.retain(|mv| !pos.make_move(mv).mover_in_check());
+            assert_eq!(captures, expected, "mismatch for {}", pos.to_fen());
         };
         let data = include_str!("../tests/data/pseudo_legal.txt");
         for line in data.lines().filter(|l| !l.trim().is_empty()) {

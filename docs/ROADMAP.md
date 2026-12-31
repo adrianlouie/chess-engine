@@ -301,7 +301,7 @@ Final order, highest first:
 
 ### 6.2 Principal variation search (PVS)
 
-- [ ] Search the first move with the full window. Search the rest with a null window `(-alpha - 1, -alpha)` to prove
+- [x] Search the first move with the full window. Search the rest with a null window `(-alpha - 1, -alpha)` to prove
   they're worse. If one unexpectedly scores above alpha, re-search it with the full window.
 - With good ordering, most null-window searches fail low quickly. That's where the savings come from.
 - Track whether a node is a PV node (`beta - alpha > 1`). Many later techniques behave differently at PV nodes.
@@ -337,7 +337,7 @@ Idea: with good ordering, moves late in the list are rarely best, so search them
 ### 6.6 Extensions and windows
 
 - [ ] **Check extension:** if the side to move is in check, search one ply deeper. Cheap and important for tactics.
-- [ ] **Aspiration windows:** from depth 5, search the root with a window of about `prev_score +- 25`. On fail low, lower
+- [x] **Aspiration windows:** from depth 5, search the root with a window of about `prev_score +- 25`. On fail low, lower
   alpha; on fail high, raise beta. Double the window each retry.
 - [ ] **Mate distance pruning:** `alpha = max(alpha, -MATE + ply)`, `beta = min(beta, MATE - ply - 1)`. If
   `alpha >= beta`, return `alpha`. Small but free.
@@ -354,9 +354,9 @@ Only apply these after at least one move has been searched and when the best sco
 
 SEE answers "if both sides keep capturing on this square with their cheapest attacker, who comes out ahead?"
 
-- [ ] Implement the swap algorithm, including x-rays (a rook behind a rook).
-- [ ] **Qsearch:** skip captures with SEE < 0.
-- [ ] **Ordering:** captures with SEE < 0 go after quiets.
+- [x] Implement the swap algorithm, including x-rays (a rook behind a rook).
+- [x] **Qsearch:** skip captures with SEE < 0.
+- [x] **Ordering:** captures with SEE < 0 go after quiets.
 - [ ] **Main search:** at low depth, prune quiets with `SEE < -50 * depth * depth` and captures with `SEE < -100 * depth`.
 
 All constants in this phase are starting points. Tune them with SPSA later (Phase 8).
@@ -662,3 +662,13 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/30 | King buckets: 4 sets of first-layer weights per side, picked by the zone of its own king (home ranks files a-c, d-f, g-h, or further up); trained like the 90/10 network | SPRT 0/10, stopped at 1,000 games as planned, LLR -2.02 | 8+0.08 | Left out: no verdict, but leaning worse. Held-out error about 2% lower, speed about 3-4% lower | -14 (+-16) | 1000 | 337345 |
 | 12/30 | Careful reverse futility pruning, quick tests: A. off when a cheaper enemy piece attacks one of ours, B. only up to depth 4, 5 or 6, C. only if the enemy's best captures still leave us past the margin | fixed 1,200 games each | 15,000 nodes per move | Left out: none better. C finds some better moves but needs 2.9 times the nodes for the same depth. No real match played | A: -5 (+-14), B: -9 (+-7), -6 (+-6), -2 (+-5), C: -97 (+-16) | 6000 | A: 399728 |
 | 12/30 | Reverse futility pruning asks for 200 more when a cheaper enemy piece attacks one of ours | SPRT 0/10, stopped at 1,000 games as planned, LLR 1.23 | 8+0.08 | Keep: no verdict, but leaning better, same speed. In fast games (15,000 nodes, 3,600 games) +9 (+-8); 50 and 100 instead of 200 gave +3 and +4 (+-14) | +12 (+-13) | 1000 | 369904 |
+| 12/30 | Quiescence skips captures that lose material (static exchange evaluation, `src/see.rs`). Half the nodes at depth 7, 27% fewer at depth 12, same nodes per second | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.77 | 8+0.08 | Keep: no verdict, leaning slightly better: 200 W, 178 L, 623 D. In quick games (100,000 nodes, 1,200 games) +39 (+-14), so those overstated it. Average depth 17.4 instead of 17.2, same time per move. Move accuracy 96.8 against 96.7 (about 640 moves each), no difference | +8 (+-13) | 1001 | 185232 |
+| 12/31 | Main search tries captures that lose material after the quiet moves and reduces them like late quiet moves. 36% fewer nodes at depth 12, same nodes per second | SPRT 0/10, stopped at 1,000 games as planned, LLR 1.79 | 8+0.08 | Keep: no formal verdict, leaning better: 224 W, 173 L, 603 D. Quick games (100,000 nodes, 1,200 games each): +12 (+-14); only moving them, without reducing, needs 9% more nodes and lost to this version by 14 (+-14). Average depth 17.6 instead of 17.5, same time per move. Move accuracy 96.8 against 96.3 (about 360 moves each), within the noise | +18 (+-14) | 1000 | 154242 |
+| 12/31 | Principal variation search: every move after the first is searched with a zero window, and again with the full window only if it beats alpha. 9% fewer nodes at depth 12, about 14% more nodes per second | SPRT 0/10, passed after 512 games, LLR 2.95 | 8+0.08 | Keep: better, 131 W, 60 L, 321 D. Matches that stop early on a pass tend to overstate the gain. Quick games (100,000 nodes, 1,200 games) +21 (+-13). Average depth 18.4 instead of 17.6, same time per move. Bad positions: 55 win chance lost instead of 90. Move accuracy 96.8 against 96.5 (about 365 moves each), within the noise | +48 (+-19) | 512 | 101590 |
+| 12/31 | Aspiration windows: from depth 5 the root is searched within 40 of the last depth's score first, doubling the room on the side that fails. About 11% fewer nodes at depth 15 and 16% at depth 17 on a typical position, same nodes per second | SPRT 0/10, passed after 332 games, LLR 2.97 | 8+0.08 | Keep: better, 99 W, 30 L, 203 D. Matches that stop early on a pass tend to overstate the gain. Quick games (100,000 nodes, 1,200 games) +47 (+-13). Average depth 19.2 instead of 18.3, same time per move. Most of that depth comes from the table kept between moves: at 600,000 nodes +1.0 plies with it, +0.4 with a cleared one. Move accuracy 97.1 against 97.0 (about 360 moves each), no difference | +73 (+-23) | 332 | 118476 |
+| 12/31 | The search tests whether a move is legal only when it is about to play it, instead of testing all moves first. Same search (identical on 904 positions), about 30% more nodes per second | SPRT 0/10, passed after 622 games, LLR 2.95 | 8+0.08 | Keep: better, 116 W, 59 L, 447 D. Matches that stop early on a pass tend to overstate the gain. No quick games: with equal nodes both versions play the same. Average depth 19.7 instead of 19.0, same time per move. Move accuracy 97.0 against 96.7 (about 310 moves each), within the noise | +32 (+-14) | 622 | 118476 |
+| 12/31 | Transposition table keeps 4 results per slot and replaces the least useful one (depth, minus 4 for every search since), instead of always overwriting. Same nodes per second | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.54 | 8+0.08 | Keep: no verdict, leaning slightly better: 156 W, 137 L, 708 D. Quick games (100,000 nodes, 1 MB table, 1,200 games) +14 (+-13). Average depth 20.4 instead of 19.8, same time per move. Move accuracy 97.3 against 97.2 (about 830 moves each), no difference | +7 (+-12) | 1001 | 118473 |
+| 12/31 | Quiescence uses the transposition table: read once standing pat fails, results stored with depth 0 | SPRT 0/10, stopped at 1,000 games as planned, LLR 0.06 | 8+0.08 | Left out: about even, 176 W, 166 L, 658 D. Quick games at 1+0.01 (1,200 games) -1 (+-13). Average depth 20.1 instead of 20.0, same time per move. Move accuracy 97.2 against 96.5 (about 450 moves each), within the noise. Reading the table at every quiescence node made ten engines at once 15-20% slower | +3 (+-12) | 1000 | 125689 |
+| 12/31 | On a clock, stop at depth 8 when only one move is legal. Every other search is identical (904 positions) | fixed 1,200 games | 1+0.01 | Keep: no measurable difference, 259 W, 278 L, 663 D, no problem games. No real match played: forced moves take 0.4% of the thinking time, far too little for one to show. Part of the saving is probably lost, because thinking about a forced move also fills the table for the next one (not measured) | -6 (+-12) | 1200 | 118473 |
+| 12/31 | Draws are also spotted at depth 0, and in quiescence when too little material is left to win. Same nodes per second | fixed 1,200 games | 100,000 nodes per move | Keep: no measurable difference, leaning slightly better, 274 W, 257 L, 669 D, no problem games. No real match played: draws were missed in 0.26% of the depth 0 nodes in endgames and 0.01% elsewhere, too little for one to show | +5 (+-11) | 1200 | 117817 |
+| 12/31 | Everything from the search review together (`docs/SEARCH-REVIEW.md`): `bin/engine-draw0` against `bin/engine-threat`, the version before it | fixed 400 games | 8+0.08 | Much better: 204 W, 6 L, 190 D, no problem games. Average depth 20.0 instead of 17.0, same time per move. Move accuracy 97.5 against 96.2 (about 450 moves each). Self-play, so expect less against other engines | +189 (+-23) | 400 | 117817 |

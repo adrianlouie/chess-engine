@@ -7,9 +7,12 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::eval::{lone_king_score, piece_value};
-use crate::movegen::{generate_legal, generate_legal_captures, Move};
+use crate::movegen::{
+    generate_legal, generate_pseudo_legal, generate_pseudo_legal_captures, Move,
+};
 use crate::nnue::AccumulatorStack;
 use crate::position::Position;
+use crate::see::loses_material;
 use crate::tt::{score_from_tt, score_to_tt, Bound, TTEntry, TranspositionTable};
 use crate::types::Piece;
 
@@ -21,6 +24,12 @@ pub const MAX_PLY: usize = 128;
 
 /// Extra margin for reverse futility pruning when one of our pieces is under threat.
 const THREAT_MARGIN: i32 = 200;
+
+/// How far from the last depth's score we expect the next one to be, at most.
+const ASPIRATION_WINDOW: i32 = 40;
+
+/// How deep to look when only one move is legal: enough for a sensible score.
+const FORCED_MOVE_DEPTH: u32 = 8;
 
 /// How many plies to take off a late move, indexed by [depth][move number]
 /// (both capped at 63). Deeper searches and later moves are reduced more.
@@ -96,6 +105,7 @@ pub fn search(
     stop: &AtomicBool,
     mut on_depth: impl FnMut(&SearchResult),
 ) -> SearchResult {
+    tt.new_search();
     let mut s = Searcher {
         limits,
         stop,
@@ -119,10 +129,11 @@ pub fn search(
         pv: Vec::new(),
     };
     let max_depth = limits.depth.unwrap_or(u32::MAX).clamp(1, MAX_PLY as u32 - 1);
+    // On a clock, don't think about a move we have to play anyway.
+    let forced = limits.soft_time.is_some() && generate_legal(pos).len() == 1;
 
     for depth in 1..=max_depth {
-        let nodes_before = s.nodes;
-        let score = s.negamax(pos, depth, 0, -INFINITY, INFINITY, false);
+        let (score, tried_nodes) = s.search_root(pos, depth, result.score);
         if s.aborted {
             break;
         }
@@ -138,12 +149,13 @@ pub fn search(
         s.can_abort = true;
         // Each depth takes longer than all the ones before it, so one started
         // late runs far past the target. Usually past 60% of it, don't start another.
-        let share = s.best_move_nodes as f64 / (s.nodes - nodes_before).max(1) as f64;
+        let share = s.best_move_nodes as f64 / tried_nodes.max(1) as f64;
         let out_of_time = limits
             .soft_time
             .is_some_and(|t| s.start.elapsed() >= t.mul_f64(0.6 * time_factor(share)));
+        let decided = forced && depth >= FORCED_MOVE_DEPTH;
         // No legal moves: deeper searches can't change anything.
-        if out_of_time || result.best_move.is_none() || stop.load(Ordering::Relaxed) {
+        if out_of_time || decided || result.best_move.is_none() || stop.load(Ordering::Relaxed) {
             break;
         }
     }
@@ -153,6 +165,36 @@ pub fn search(
 }
 
 impl Searcher<'_> {
+    /// Search the root position to `depth`. The score rarely differs much from
+    /// `last_score`, one depth earlier, so first only look close to it (an
+    /// "aspiration window"): that cuts more. If the score turns out to be outside,
+    /// we only know on which side, so search again with more room there.
+    /// Also returns the number of nodes of the search that settled it.
+    fn search_root(&mut self, pos: &Position, depth: u32, last_score: i32) -> (i32, u64) {
+        let mut margin = ASPIRATION_WINDOW;
+        let (mut alpha, mut beta) = (-INFINITY, INFINITY);
+        // The scores of the first depths still jump around too much.
+        if depth >= 5 && last_score.abs() < MATE_BOUND {
+            (alpha, beta) = (last_score - margin, last_score + margin);
+        }
+        loop {
+            let nodes_before = self.nodes;
+            let score = self.negamax(pos, depth, 0, alpha, beta, false);
+            let too_low = score <= alpha && alpha > -INFINITY;
+            let too_high = score >= beta && beta < INFINITY;
+            if self.aborted || !(too_low || too_high) {
+                return (score, self.nodes - nodes_before);
+            }
+            // Give up guessing after a few tries, for example when we found a mate.
+            margin = if margin > 200 { INFINITY } else { margin * 2 };
+            if too_low {
+                alpha = (last_score - margin).max(-INFINITY);
+            } else {
+                beta = (last_score + margin).min(INFINITY);
+            }
+        }
+    }
+
     /// Count a node and check the limits.
     fn visit(&mut self) {
         // After an abort, the re-searches of a reduced move can still get here on
@@ -194,15 +236,16 @@ impl Searcher<'_> {
         can_null: bool,
     ) -> i32 {
         self.pv[ply].clear();
+        // Not at the root: there we still need to pick a move.
+        if ply > 0 && self.is_draw(pos) {
+            self.visit();
+            return 0;
+        }
         if depth == 0 || ply >= MAX_PLY - 1 {
             return self.quiescence(pos, ply, alpha, beta);
         }
         self.visit();
         if self.aborted {
-            return 0;
-        }
-        // Not at the root: there we still need to pick a move.
-        if ply > 0 && self.is_draw(pos) {
             return 0;
         }
 
@@ -270,23 +313,30 @@ impl Searcher<'_> {
             self.pv[ply].clear();
         }
 
-        let mut moves = generate_legal(pos);
-        if moves.is_empty() {
-            return if in_check { -MATE + ply as i32 } else { 0 };
-        }
+        // Some of these may be illegal. Testing that takes time and most moves are
+        // never played, so each move is only tested when its turn comes.
+        let mut moves = generate_pseudo_legal(pos);
         // Even from a shallower search, the stored move is the best first guess.
-        order_moves(pos, &mut moves, entry.and_then(|e| e.best_move), self.killers[ply]);
+        let losing_from =
+            order_moves(pos, &mut moves, entry.and_then(|e| e.best_move), self.killers[ply], true);
 
         let original_alpha = alpha;
         let mut best = -INFINITY;
         let mut best_move = None;
+        let mut number = 0; // of legal moves so far
         for (i, mv) in moves.into_iter().enumerate() {
+            let next = pos.make_move(&mv);
+            if next.mover_in_check() {
+                continue;
+            }
+            number += 1;
             // Late move reductions: moves are ordered best-first, so a quiet
-            // move far down the list is unlikely to matter.
-            let number = i + 1;
+            // move far down the list is unlikely to matter. Nor is a capture that
+            // loses material.
             let first_reduced = if pv_node { 3 } else { 2 };
             let quiet = !mv.is_capture() && mv.promotion.is_none();
-            let reduction = if depth >= 3 && number >= first_reduced && quiet {
+            let losing_capture = i >= losing_from && mv.promotion.is_none();
+            let reduction = if depth >= 3 && number >= first_reduced && (quiet || losing_capture) {
                 // Always leave at least one ply of normal search.
                 REDUCTIONS[depth.min(63) as usize][number.min(63)].min(depth - 2)
             } else {
@@ -295,16 +345,16 @@ impl Searcher<'_> {
 
             let nodes_before = self.nodes;
             self.history.push(pos.hash);
-            let next = pos.make_move(&mv);
             self.nnue.push_move(ply, pos, &mv);
-            let score = if reduction == 0 {
+            let score = if number == 1 {
+                // The first move is probably the best, so get its exact score.
                 -self.negamax(&next, depth - 1, ply + 1, -beta, -alpha, true)
             } else {
                 // First a cheap question: can it beat alpha at all?
                 let reduced = depth - 1 - reduction;
                 let mut score = -self.negamax(&next, reduced, ply + 1, -alpha - 1, -alpha, true);
                 // It can, so don't trust the shallow search: ask again at full depth.
-                if score > alpha {
+                if reduction > 0 && score > alpha {
                     score = -self.negamax(&next, depth - 1, ply + 1, -alpha - 1, -alpha, true);
                 }
                 // Still better in a PV node: now get the exact score.
@@ -338,6 +388,10 @@ impl Searcher<'_> {
             }
         }
 
+        if number == 0 {
+            return if in_check { -MATE + ply as i32 } else { 0 };
+        }
+
         let bound = if best >= beta {
             Bound::Lower
         } else if best > original_alpha {
@@ -352,6 +406,7 @@ impl Searcher<'_> {
             score: score_to_tt(best, ply),
             depth,
             bound,
+            age: 0,
         });
         best
     }
@@ -378,7 +433,9 @@ impl Searcher<'_> {
     fn quiescence(&mut self, pos: &Position, ply: usize, mut alpha: i32, beta: i32) -> i32 {
         self.pv[ply].clear();
         self.visit();
-        if self.aborted {
+        // Captures can't repeat a position, but they can take the last piece that
+        // could still win.
+        if self.aborted || insufficient_material(pos) {
             return 0;
         }
         if ply >= MAX_PLY - 1 {
@@ -396,16 +453,23 @@ impl Searcher<'_> {
             }
             alpha = alpha.max(best);
         }
-        let mut moves = if in_check { generate_legal(pos) } else { generate_legal_captures(pos) };
         // No standing still while in check: every escape must be searched.
-        if in_check && moves.is_empty() {
-            return -MATE + ply as i32;
-        }
-        order_moves(pos, &mut moves, None, [None; 2]);
+        let mut moves =
+            if in_check { generate_pseudo_legal(pos) } else { generate_pseudo_legal_captures(pos) };
+        order_moves(pos, &mut moves, None, [None; 2], false); // losing captures are skipped below
 
         for mv in moves {
+            // Not worth a look: standing pat is better than losing material. In
+            // check we can't stand pat, so there every move counts.
+            if !in_check && loses_material(pos, &mv) {
+                continue;
+            }
+            let next = pos.make_move(&mv);
+            if next.mover_in_check() {
+                continue; // illegal
+            }
             self.nnue.push_move(ply, pos, &mv);
-            let score = -self.quiescence(&pos.make_move(&mv), ply + 1, -beta, -alpha);
+            let score = -self.quiescence(&next, ply + 1, -beta, -alpha);
             if self.aborted {
                 return 0;
             }
@@ -416,6 +480,10 @@ impl Searcher<'_> {
                     break;
                 }
             }
+        }
+        // Only possible in check, when no escape was legal.
+        if best == -INFINITY {
+            return -MATE + ply as i32;
         }
         best
     }
@@ -437,10 +505,18 @@ pub fn insufficient_material(pos: &Position) -> bool {
 
 /// Sort moves so the likely best come first, which lets alpha-beta cut more.
 /// Order: `first` (from the transposition table), then captures (biggest victim
-/// by smallest attacker) and promotions, then killers, then everything else.
-fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers: [Option<Move>; 2]) {
+/// by smallest attacker) and promotions, then killers, then everything else. With
+/// `losing_last`, captures that lose material (queen takes a defended pawn) come
+/// after the quiet moves. Returns the place where those begin.
+fn order_moves(
+    pos: &Position,
+    moves: &mut [Move],
+    first: Option<Move>,
+    killers: [Option<Move>; 2],
+    losing_last: bool,
+) -> usize {
     if moves.len() < 2 {
-        return;
+        return moves.len();
     }
     let score_of = |mv: &Move| {
         if Some(*mv) == first {
@@ -454,8 +530,9 @@ fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers:
             };
             match mv.promotion {
                 // Underpromotions are almost never right: try them last.
-                Some(p) if p != Piece::Queen => -1,
+                Some(p) if p != Piece::Queen => -20_000,
                 Some(p) => 100_000 + piece_value(p) * 10 + victim * 10,
+                None if losing_last && loses_material(pos, mv) => -10_000 + victim * 10 - attacker,
                 None => 100_000 + victim * 10 - attacker,
             }
         } else if Some(*mv) == killers[0] {
@@ -482,6 +559,8 @@ fn order_moves(pos: &Position, moves: &mut [Move], first: Option<Move>, killers:
         moves[j] = mv;
         scores[j] = score;
     }
+    // Only losing captures and underpromotions score below zero.
+    scores[..moves.len()].iter().position(|&score| score < 0).unwrap_or(moves.len())
 }
 
 #[cfg(test)]
@@ -589,8 +668,48 @@ mod tests {
     }
 
     #[test]
+    fn a_forced_move_is_played_at_once() {
+        // The queen gives check and only the king can take it.
+        let fen = "6k1/6p1/Q1p2rrp/3p4/PP2p3/4P1P1/5P1P/2R2RKq w - - 3 27";
+        let pos = Position::from_fen(fen).unwrap();
+        let soft_time = Some(Duration::from_secs(60));
+        let r = run_with(&pos, &[], Limits { soft_time, ..Limits::default() }, false);
+        assert_eq!((move_to_uci(&r.best_move.unwrap()).as_str(), r.depth), ("g1h1", 8));
+        // Without a clock, search as deep as asked.
+        assert_eq!(run(fen, 9).depth, 9);
+    }
+
+    #[test]
+    fn a_score_far_outside_the_window_is_still_exact() {
+        // Mate in three: too deep for depth 4, so at depth 5 the score suddenly
+        // jumps from a normal one to mate, far outside the aspiration window.
+        let fen = "r1b1kb1r/pppp1ppp/5q2/4n3/3KP3/2N3PN/PPP4P/R1BQ1B1R b kq - 0 1";
+        assert!(run(fen, 4).score < MATE_BOUND);
+        assert_eq!(run(fen, 7).score, MATE - 5);
+        assert_eq!(best(fen, 7), "f8c5");
+    }
+
+    #[test]
+    fn losing_captures_come_after_quiet_moves() {
+        // Rook takes knight wins a piece, queen takes the defended pawn loses one.
+        let pos = Position::from_fen("4k3/8/4p3/3p4/8/8/n7/R2QK3 w - - 0 1").unwrap();
+        let mut moves = generate_legal(&pos);
+        let losing_from = order_moves(&pos, &mut moves, None, [None; 2], true);
+        assert_eq!(losing_from, moves.len() - 1);
+        assert_eq!(move_to_uci(&moves[0]), "a1a2");
+        assert_eq!(move_to_uci(moves.last().unwrap()), "d1d5");
+        // The move from the transposition table stays first, whatever it is.
+        let first = moves.last().copied();
+        order_moves(&pos, &mut moves, first, [None; 2], true);
+        assert_eq!(Some(moves[0]), first);
+    }
+
+    #[test]
     fn dead_positions_score_zero() {
         assert_eq!(run("4k3/8/8/8/8/8/8/3NK3 w - - 0 1", 3).score, 0);
         assert_eq!(run("4k3/8/8/8/8/8/8/3RK3 w - - 100 80", 3).score, 0);
+        // Also when it only happens at the very end of the line: the king takes
+        // the last pawn.
+        assert_eq!(run("7k/8/8/8/4b3/8/4p3/4K3 w - - 0 1", 1).score, 0);
     }
 }

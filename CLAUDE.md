@@ -2,6 +2,9 @@
 
 Rust UCI chess engine (bitboards, copy-make). Learning project, schedule in `docs/PLAN.md`, strength plan in `docs/ROADMAP.md`.
 
+Current work list with evidence, loaded automatically (keep its status column up to date):
+@docs/SEARCH-REVIEW.md
+
 ## Rules
 - Squares a1=0..h8=63; White=0, Black=1. UCI mode: stdout carries only UCI, debug to stderr.
 - Perft must stay correct: run `cargo test --release -- --ignored` after any movegen/make_move change.
