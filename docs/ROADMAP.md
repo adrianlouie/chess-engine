@@ -620,7 +620,7 @@ The current stubs are shaped for learning, not for a strong engine. Expect these
 ## 16. Test log
 
 **Plan from 12/30**, one change per test: 1. retune the pruning margins for the new network (reverse futility done, 80 stays), 2. time management (first change done),
-3. a rating check against Stockfish (done, about 2940), 4. king buckets, 5. a 512 network, 6. Lazy SMP. Details in [NNUE.md](NNUE.md).
+3. a rating check against Stockfish (done, about 2940), 4. king buckets (tried, left out), 5. a 512 network, 6. Lazy SMP. Details in [NNUE.md](NNUE.md).
 
 Record every SPRT test here, including failures. Failed ideas are worth remembering so you don't retry them blindly.
 
@@ -658,3 +658,4 @@ Record every SPRT test here, including failures. Failed ideas are worth remember
 | 12/30 | Reverse futility margin 40, 60, 100 and 120 instead of 80 per depth, for the new network's scale | fixed 1,200 games each (60: 2,400) | 15,000 nodes per move | 80 stays: 60, 80 and 100 are about equal, 40 and 120 look worse. No real match played | 40: -13 (+-15), 60: +3 (+-11), 100: -1 (+-14), 120: -15 (+-14) | 6000 | 367987 (80) |
 | 12/30 | Thinking time follows the share of the last depth's nodes spent on the best move: 0.5 times the usual time when all of them were, up to 2 times when few were | SPRT 0/10, stopped at 1,000 games as planned, LLR 1.61 | 8+0.08 | Keep: no verdict, but clearly leaning better. No time losses. In 1,140 positions the move changed later in 48% of those with a share under 20%, and in 9% of those over 97% | +15 (+-13) | 978 | 367987 |
 | 12/30 | Rating check of the 90/10 network with the timing change against Stockfish 19, `UCI_Elo` 2950, book off | fixed 400 games | 8+0.08 | About 2940 | -8 (+-27) vs SF 2950; no time forfeits | 400 | 367987 |
+| 12/30 | King buckets: 4 sets of first-layer weights per side, picked by the zone of its own king (home ranks files a-c, d-f, g-h, or further up); trained like the 90/10 network | SPRT 0/10, stopped at 1,000 games as planned, LLR -2.02 | 8+0.08 | Left out: no verdict, but leaning worse. Held-out error about 2% lower, speed about 3-4% lower | -14 (+-16) | 1000 | 337345 |
