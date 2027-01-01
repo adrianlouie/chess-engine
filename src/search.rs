@@ -12,7 +12,7 @@ use crate::movegen::{
 };
 use crate::nnue::AccumulatorStack;
 use crate::position::Position;
-use crate::see::loses_material;
+use crate::see::{loses_material, see};
 use crate::tt::{score_from_tt, score_to_tt, Bound, TTEntry, TranspositionTable};
 use crate::types::Piece;
 
@@ -25,10 +25,14 @@ pub const MAX_PLY: usize = 128;
 /// Extra margin for reverse futility pruning when one of our pieces is under threat.
 const THREAT_MARGIN: i32 = 200;
 
-/// Futility pruning: how much a quiet move may gain per ply still left, at most, and
-/// up to which depth we rely on that.
+/// Up to this depth, quiet moves that look pointless are skipped.
+const SKIP_QUIETS_DEPTH: u32 = 6;
+
+/// Futility pruning: how much a quiet move may gain per ply still left, at most.
 const FUTILITY_MARGIN: i32 = 100;
-const FUTILITY_DEPTH: u32 = 6;
+
+/// A quiet move may lose this much material per ply still left. Beyond that, skip it.
+const LOSS_MARGIN: i32 = 80;
 
 /// How far from the last depth's score we expect the next one to be, at most.
 const ASPIRATION_WINDOW: i32 = 40;
@@ -340,11 +344,9 @@ impl Searcher<'_> {
 
         // The most we expect from a quiet move here, for futility pruning below.
         let hoped_for = static_eval + FUTILITY_MARGIN * (depth as i32 + 1);
-        let futile = !pv_node
-            && !in_check
-            && depth <= FUTILITY_DEPTH
-            && alpha.abs() < MATE_BOUND
-            && hoped_for <= alpha;
+        let futile = hoped_for <= alpha;
+        let may_skip =
+            !pv_node && !in_check && depth <= SKIP_QUIETS_DEPTH && alpha.abs() < MATE_BOUND;
 
         let original_alpha = alpha;
         let mut best = -INFINITY;
@@ -357,12 +359,22 @@ impl Searcher<'_> {
             }
             number += 1;
             let quiet = !mv.is_capture() && mv.promotion.is_none();
-            // Futility pruning: we are so far behind that a quiet move can't catch up
-            // in the few plies left. Example: 300 behind with one ply left, a move
-            // like h3 won't help, so skip it. Checks are still searched, and so is the
-            // first move. While all we know is that we get mated, keep looking.
-            if futile && quiet && number > 1 && best > -MATE_BOUND && !next.in_check() {
-                best = best.max(hoped_for);
+            // Skip quiet moves that look pointless with so few plies left:
+            // - Futility pruning: we are too far behind for a quiet move to catch up.
+            //   Example: 300 behind with one ply left, a move like h3 won't help.
+            // - The move gives a piece away, like a knight to a square a pawn attacks.
+            // Checks are still searched, and so is the first move. While all we know
+            // is that we get mated, keep looking.
+            if may_skip
+                && quiet
+                && number > 1
+                && best > -MATE_BOUND
+                && (futile || gives_piece_away(pos, &mv, depth))
+                && !next.in_check()
+            {
+                if futile {
+                    best = best.max(hoped_for);
+                }
                 continue;
             }
             // Late move reductions: moves are ordered best-first, so a quiet
@@ -524,6 +536,15 @@ impl Searcher<'_> {
     }
 }
 
+/// Does the quiet move `mv` lose more material than `depth` plies can make up for?
+fn gives_piece_away(pos: &Position, mv: &Move, depth: u32) -> bool {
+    let limit = LOSS_MARGIN * depth as i32;
+    // At worst we lose the piece itself, so most moves need no closer look. A king
+    // counts as 0: it can't be taken, which also covers castling.
+    let value = pos.piece_at(mv.from).map_or(0, |(_, p)| piece_value(p));
+    value > limit && see(pos, mv) < -limit
+}
+
 /// Does the side to move have anything besides its king and pawns?
 fn has_pieces(pos: &Position) -> bool {
     let pawns_and_king = pos.by_piece[Piece::Pawn as usize] | pos.by_piece[Piece::King as usize];
@@ -601,7 +622,7 @@ fn order_moves(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movegen::move_to_uci;
+    use crate::movegen::{move_to_uci, parse_uci_move};
 
     fn run(fen: &str, depth: u32) -> SearchResult {
         let pos = Position::from_fen(fen).unwrap();
@@ -708,6 +729,25 @@ mod tests {
         let r = run("r6k/6pp/7N/8/2Q5/8/1q4PP/6K1 w - - 0 1", 6);
         assert_eq!(move_to_uci(&r.best_move.unwrap()), "c4g8");
         assert_eq!(r.score, MATE - 3);
+    }
+
+    #[test]
+    fn spots_quiet_moves_that_give_a_piece_away() {
+        let check = |fen: &str, uci: &str, depth: u32| {
+            let pos = Position::from_fen(fen).unwrap();
+            gives_piece_away(&pos, &parse_uci_move(&pos, uci).unwrap(), depth)
+        };
+        // The pawn on c6 attacks d5. A knight (320) is too much with 3 plies left.
+        let knight = "4k3/8/2p5/8/8/4N3/8/4K3 w - - 0 1";
+        assert!(check(knight, "e3d5", 3));
+        assert!(!check(knight, "e3d5", 4));
+        assert!(!check(knight, "e3c4", 1)); // nothing attacks c4
+        // With a pawn on e4 to take back, it only costs 220.
+        let defended = "4k3/8/2p5/8/4P3/4N3/8/4K3 w - - 0 1";
+        assert!(check(defended, "e3d5", 2));
+        assert!(!check(defended, "e3d5", 3));
+        // Castling never gives the king away.
+        assert!(!check("4k3/8/8/8/8/8/8/4K2R w K - 0 1", "e1g1", 1));
     }
 
     #[test]
