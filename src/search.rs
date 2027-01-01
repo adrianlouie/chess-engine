@@ -25,6 +25,11 @@ pub const MAX_PLY: usize = 128;
 /// Extra margin for reverse futility pruning when one of our pieces is under threat.
 const THREAT_MARGIN: i32 = 200;
 
+/// Futility pruning: how much a quiet move may gain per ply still left, at most, and
+/// up to which depth we rely on that.
+const FUTILITY_MARGIN: i32 = 100;
+const FUTILITY_DEPTH: u32 = 6;
+
 /// How far from the last depth's score we expect the next one to be, at most.
 const ASPIRATION_WINDOW: i32 = 40;
 
@@ -78,6 +83,9 @@ struct Searcher<'a> {
     nodes: u64,
     /// How many of them were spent on the best move at the root, in the current depth.
     best_move_nodes: u64,
+    /// The last move that beat alpha at the root: the best one so far, also while a
+    /// depth is still being searched.
+    root_best: Option<Move>,
     /// Depth 1 must finish so there is always a move to play.
     can_abort: bool,
     aborted: bool,
@@ -95,7 +103,8 @@ fn time_factor(share: f64) -> f64 {
 }
 
 /// Iterative deepening: search depth 1, 2, 3... until a limit is hit, and
-/// return the last depth that finished. `on_depth` is called after each one.
+/// return the last depth that finished, or a better move that the unfinished one
+/// had already found. `on_depth` is called after each finished depth.
 /// `history` holds the hashes of the positions played before `pos`.
 pub fn search(
     pos: &Position,
@@ -115,6 +124,7 @@ pub fn search(
         start: Instant::now(),
         nodes: 0,
         best_move_nodes: 0,
+        root_best: None,
         can_abort: false,
         aborted: false,
         pv: vec![Vec::new(); MAX_PLY + 1],
@@ -135,6 +145,12 @@ pub fn search(
     for depth in 1..=max_depth {
         let (score, tried_nodes) = s.search_root(pos, depth, result.score);
         if s.aborted {
+            // The old best move is always searched first, so a different one here
+            // has beaten it at this greater depth.
+            if s.root_best != result.best_move {
+                result.best_move = s.root_best;
+                result.pv = s.root_best.into_iter().collect();
+            }
             break;
         }
         result = SearchResult {
@@ -316,9 +332,19 @@ impl Searcher<'_> {
         // Some of these may be illegal. Testing that takes time and most moves are
         // never played, so each move is only tested when its turn comes.
         let mut moves = generate_pseudo_legal(pos);
-        // Even from a shallower search, the stored move is the best first guess.
-        let losing_from =
-            order_moves(pos, &mut moves, entry.and_then(|e| e.best_move), self.killers[ply], true);
+        // Even from a shallower search, the stored move is the best first guess. The
+        // table may have lost the root's entry, so there we remember it ourselves.
+        let stored = entry.and_then(|e| e.best_move);
+        let first = if ply == 0 { self.root_best.or(stored) } else { stored };
+        let losing_from = order_moves(pos, &mut moves, first, self.killers[ply], true);
+
+        // The most we expect from a quiet move here, for futility pruning below.
+        let hoped_for = static_eval + FUTILITY_MARGIN * (depth as i32 + 1);
+        let futile = !pv_node
+            && !in_check
+            && depth <= FUTILITY_DEPTH
+            && alpha.abs() < MATE_BOUND
+            && hoped_for <= alpha;
 
         let original_alpha = alpha;
         let mut best = -INFINITY;
@@ -330,11 +356,19 @@ impl Searcher<'_> {
                 continue;
             }
             number += 1;
+            let quiet = !mv.is_capture() && mv.promotion.is_none();
+            // Futility pruning: we are so far behind that a quiet move can't catch up
+            // in the few plies left. Example: 300 behind with one ply left, a move
+            // like h3 won't help, so skip it. Checks are still searched, and so is the
+            // first move. While all we know is that we get mated, keep looking.
+            if futile && quiet && number > 1 && best > -MATE_BOUND && !next.in_check() {
+                best = best.max(hoped_for);
+                continue;
+            }
             // Late move reductions: moves are ordered best-first, so a quiet
             // move far down the list is unlikely to matter. Nor is a capture that
             // loses material.
             let first_reduced = if pv_node { 3 } else { 2 };
-            let quiet = !mv.is_capture() && mv.promotion.is_none();
             let losing_capture = i >= losing_from && mv.promotion.is_none();
             let reduction = if depth >= 3 && number >= first_reduced && (quiet || losing_capture) {
                 // Always leave at least one ply of normal search.
@@ -372,6 +406,7 @@ impl Searcher<'_> {
                 best_move = Some(mv);
                 alpha = score;
                 if ply == 0 {
+                    self.root_best = Some(mv);
                     self.best_move_nodes = self.nodes - nodes_before;
                 }
                 let (line, rest) = self.pv.split_at_mut(ply + 1);
@@ -631,6 +666,48 @@ mod tests {
         let limits = Limits { nodes: Some(5000), ..Limits::default() };
         let r = run_with(&Position::startpos(), &[], limits, false);
         assert_eq!(r.nodes, 5000);
+    }
+
+    /// Black is losing here, so the 0 an aborted search returns would look like a
+    /// great score. Anything but taking the queen loses at once.
+    #[test]
+    fn a_cut_off_search_plays_no_unchecked_move() {
+        let pos = Position::from_fen("3rk3/8/8/3Q4/8/8/8/3RK2R b - - 0 1").unwrap();
+        for nodes in 50..3000 {
+            let limits = Limits { nodes: Some(nodes), ..Limits::default() };
+            let r = run_with(&pos, &[], limits, false);
+            assert_eq!(move_to_uci(&r.best_move.unwrap()), "d8d5", "{nodes} nodes");
+        }
+    }
+
+    /// Some node limits here cut a depth off after it has found a better move than
+    /// the last finished one. If a search change breaks this test, look for another
+    /// position where that happens.
+    #[test]
+    fn a_cut_off_search_keeps_a_better_move() {
+        let fen = "rn1qkb1r/1p2pppp/p1p2n2/3p1b2/2PP4/2N1PN2/PP3PPP/R1BQKB1R w KQkq - 0 1";
+        let pos = Position::from_fen(fen).unwrap();
+        let mut changed = 0;
+        for nodes in (8000..60_000).step_by(2000) {
+            let limits = Limits { nodes: Some(nodes), ..Limits::default() };
+            let mut tt = TranspositionTable::new(4);
+            let mut finished = None;
+            let r = search(&pos, &[], limits, &mut tt, &AtomicBool::new(false), |d| {
+                finished = d.best_move;
+            });
+            assert_eq!(r.pv.first().copied(), r.best_move);
+            changed += (r.best_move != finished) as u32;
+        }
+        assert!(changed > 0);
+    }
+
+    /// After Qg8+ Rxg8 White is far behind, but the quiet move Nf7 is mate. Futility
+    /// pruning must not skip it.
+    #[test]
+    fn a_quiet_mate_is_found_while_far_behind() {
+        let r = run("r6k/6pp/7N/8/2Q5/8/1q4PP/6K1 w - - 0 1", 6);
+        assert_eq!(move_to_uci(&r.best_move.unwrap()), "c4g8");
+        assert_eq!(r.score, MATE - 3);
     }
 
     #[test]

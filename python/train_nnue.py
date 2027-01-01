@@ -21,6 +21,7 @@ QA, QB = 255, 64  # what the weights are multiplied by before rounding
 MAX_OUT_WEIGHT = 127 / QB  # so that activation * weight fits in an i16
 RESULT_SHARE = 0.3  # the rest of the target is the search score
 MAX_SCORE = 3000
+REPEAT = None  # optional, one number per position: how often an epoch uses it (None: once each)
 BATCH = 16384
 
 PIECE_INDEX = np.zeros(128, dtype=np.int64)
@@ -129,6 +130,11 @@ def main():
     train, test = on_device(~held), on_device(held)
     n, n_test = len(train[0]), len(test[0])
     print(f"{n} training and {n_test} test positions, {time.time() - start:.0f}s", flush=True)
+    rows = None
+    if REPEAT is not None:
+        rows = torch.from_numpy(np.repeat(np.arange(n, dtype=np.int32), REPEAT[~held])).to(device)
+        n = len(rows)
+        print(f"{n} per epoch with the repeated ones", flush=True)
 
     torch.manual_seed(1)
     net = Net().to(device)
@@ -143,6 +149,8 @@ def main():
 
     for epoch in range(args.epochs):
         order = torch.randperm(n, device=device)
+        if rows is not None:
+            order = rows[order]
         total = torch.zeros((), device=device)
         for i in range(n // BATCH):
             loss = loss_on(train, order[i * BATCH : (i + 1) * BATCH])
